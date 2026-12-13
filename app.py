@@ -35,7 +35,7 @@ def patient_list():
     rows = con.execute("""
         WITH as_of AS (SELECT MAX(start_time) AS t FROM encounters)
         SELECT p.patient_id, p.gender,
-               DATE_DIFF('year', p.birth_date, CAST((SELECT t FROM as_of) AS DATE)) AS age,
+               DATE_SUB('year', p.birth_date, CAST((SELECT t FROM as_of) AS DATE)) AS age,
                COUNT(DISTINCT c.display) FILTER (WHERE c.clinical_status = 'active'
                                                  AND c.display LIKE '%(disorder)%') AS active_conditions
         FROM patients p LEFT JOIN conditions c USING (patient_id)

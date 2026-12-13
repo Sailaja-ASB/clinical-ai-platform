@@ -6,3 +6,6 @@ rank-bm25
 requests
 pytest
 streamlit
+scikit-learn
+matplotlib
+pyarrow
