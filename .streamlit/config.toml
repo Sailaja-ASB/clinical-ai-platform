@@ -1,0 +1,3 @@
+# Privacy: never send usage statistics from a healthcare demo
+[browser]
+gatherUsageStats = false
