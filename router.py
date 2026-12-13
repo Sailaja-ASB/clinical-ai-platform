@@ -475,10 +475,33 @@ class SqlAnswerer:
         }
 
 
+def describe(route, params, as_of):
+    """Plain-English statement of exactly what the system looked up, shown with every answer,
+    so a clinician can spot a misunderstood question ("counted ALL visits, not PT sessions")."""
+    if route == "sql:latest_lab":
+        what = "the 5 most recent" if params["trend"] else "the most recent"
+        return f"Looked up {what} {params['lab']} result(s) (LOINC {', '.join(params['codes'])}) in structured labs."
+    if route == "sql:count_visits":
+        kind = {"EMER": "emergency", "IMP": "inpatient", None: "all"}[params["encounter_class"]]
+        start, end, label = parse_window(params["window_text"].lower(), as_of)
+        span = ""
+        if start is not None:
+            fmt = lambda d: d if isinstance(d, str) else f"{d:%Y-%m-%d}"
+            span = f" ({fmt(start)} to {fmt(end)})"
+        return f"Counted {kind} encounters {label}{span} in the encounter table."
+    if route == "sql:medications":
+        text = f"Listed {'all-time' if params['history'] else 'currently active'} prescriptions"
+        if params.get("condition"):
+            text += f" whose reason matches '{params['condition']}'"
+        if params.get("drug"):
+            text += f" named like '{params['drug']}'"
+        return text + " in the medication table."
+    reason = params.get("reason") if isinstance(params, dict) else None
+    return "Searched this patient's notes and records by meaning (time-aware RAG)" + (f", because {reason}." if reason else ".")
+
+
 def ask(patient_id, question, sql=None, retriever=None, classifier="llm"):
     route, params = classify_llm(question) if classifier == "llm" else classify(question)
-    if route == "rag" and params.get("reason"):
-        route = f"rag ({params['reason']})"
     sql = sql or SqlAnswerer()
     if route.startswith("sql:"):
         if route == "sql:latest_lab":
@@ -488,14 +511,16 @@ def ask(patient_id, question, sql=None, retriever=None, classifier="llm"):
         else:
             result = sql.medications(patient_id, **params)
         if result["status"] != "fallback":
-            return {"route": route, **result}
-        route = f"rag (fallback: {result['answer']})"
+            return {"route": route, "interpretation": describe(route, params, sql.as_of), **result}
+        params = {"reason": result["answer"][0].lower() + result["answer"][1:]}  # e.g. drug not in vocabulary
+        route = "rag"
 
     from answer import answer  # heavy models load only when needed
     from retrieval import PatientRetriever
 
     result = answer(retriever or PatientRetriever(corpus="all"), patient_id, question, as_of=sql.as_of)
-    return {"route": route if route.startswith("rag") else "rag", **result}
+    label = f"rag ({params['reason']})" if params.get("reason") else "rag"
+    return {"route": label, "interpretation": describe("rag", params, sql.as_of), **result}
 
 
 if __name__ == "__main__":
@@ -503,7 +528,8 @@ if __name__ == "__main__":
     if len(args) < 2:
         sys.exit('Usage: python router.py <patient_id> "your question" [--regex]')
     out = ask(args[0], args[1], classifier="regex" if "--regex" in sys.argv else "llm")
-    print(f"\nQuestion: {args[1]}\nRoute:    {out['route']}\nStatus:   {out['status']}\nAnswer:   {out['answer']}")
+    print(f"\nQuestion:      {args[1]}\nUnderstood as: {out['interpretation']}\nRoute:         {out['route']}"
+          f"\nStatus:        {out['status']}\nAnswer:        {out['answer']}")
     for e in out.get("evidence", []):
         print(f"  [{e['table']}] {e['date']}  {e['detail']}  ({e['row_id']})")
     for c in out.get("citations", []):

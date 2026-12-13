@@ -228,3 +228,20 @@ def test_current_vs_history_is_deterministic(question, drug, expected):
 def test_whitelist_keeps_real_visit_counts(question):
     from router import unsupported_reason
     assert unsupported_reason("sql:count_visits", question) is None
+
+
+# ---- interpretation echo ------------------------------------------------------------------------
+def test_describe_states_exactly_what_was_looked_up():
+    from router import describe
+    as_of = datetime(2026, 12, 10, tzinfo=timezone.utc)
+    lab = describe("sql:latest_lab", classify("Show the A1c trend")[1], as_of)
+    assert "5 most recent HbA1c" in lab and "4548-4" in lab
+    visits = describe("sql:count_visits", classify("How many ER visits in the last 12 months?")[1], as_of)
+    assert visits == "Counted emergency encounters in the last 12 months (2025-12-10 to 2026-12-10) in the encounter table."
+    assert "all encounters ever" in describe("sql:count_visits", classify("How many visits?")[1], as_of)
+    meds = describe("sql:medications", classify("What medications is she taking for her blood pressure?")[1], as_of)
+    assert meds == "Listed currently active prescriptions whose reason matches 'hypertension' in the medication table."
+    from router import intent_to_route
+    _, params = intent_to_route({**BASE_INTENT, "route": "count_visits"}, "How many PT sessions in the last 90 days?")
+    rag = describe("rag", params, as_of)
+    assert rag.startswith("Searched this patient's notes") and "sessions" in rag
