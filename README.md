@@ -7,8 +7,9 @@ Two parts on the same synthetic health data:
    visit counts, medications) and **time-aware hybrid RAG** over de-identified clinical notes for
    everything else.
 2. **Cost-risk model**: predicts which adults will be in the **top 10% of healthcare cost over the next
-   12 months**, with a leakage-safe design, an honest baseline, confidence intervals, calibration and
-   a subgroup check, on a 10,000-patient cohort (generated on both a Google Cloud VM and a laptop).
+   12 months**, with a leakage-safe design, an honest baseline, confidence intervals, calibration,
+   a subgroup check and a label-choice fairness test, on a 10,000-patient cohort (generated on both
+   a Google Cloud VM and a laptop).
 
 Every design decision below is backed by a measured experiment, including the ones that failed.
 
@@ -228,14 +229,55 @@ and its percentile interval can even exclude the point estimate.
 Flag rates track actual high-cost rates for sex. Black patients are **slightly under-flagged**
 (6.8% flagged vs. 8.8% high-cost), as are ages 45–64 (5.1% vs. 6.9%), and ranking is weaker for
 women (AUROC 0.846 vs. 0.948 for men). The Black gap appeared in both cohorts, which makes it
-worth investigating; groups under ~150 patients are still too small for firm conclusions. **Cost is not the same as health
-need**: a cost label can under-prioritize groups who receive less care for the same illness
-(Obermeyer et al., *Science* 2019), so a real deployment would also test a need-based label.
+worth investigating (next section); groups under ~150 patients are still too small for firm
+conclusions.
+
+### Fairness: does predicting cost hide health need? (`fairness_risk.py`)
+
+**Cost is not the same as health need.** Obermeyer et al. (*Science*, 2019) found that a widely
+used care-management algorithm trained on cost under-prioritized Black patients: at the same risk
+score they were sicker, because less was spent on their care. This replicates that test.
+
+- **Health need** = chronic conditions still active at the end of the outcome year (short acute
+  episodes that resolved do not count). It is an outcome only; a tested guard keeps every outcome
+  column out of the features.
+- **Every patient gets an out-of-sample score** (5-fold out-of-fold for the train cohort, a model
+  fit on train for the test cohort): 7,642 patients, 691 Black and 6,261 White.
+
+**Q1. At the same cost-model risk score, are Black patients sicker?** Black minus White chronic
+conditions within score deciles: **+0.12 [−0.14, +0.39] → no clear difference**; the per-decile
+gaps go both ways (−0.29 to +0.71) with no consistent pattern.
+
+![Chronic conditions by risk-score decile, Black vs. White patients](docs/risk_fairness.png)
+
+**Q2. What changes if the model predicts need instead of cost?** (Gradient boosting with Poisson
+loss on the chronic-condition count; top 10% of scores flagged; Black share of all patients 9.0%.)
+
+| Model trained on | Black share of flagged | Chronic conditions (mean) | Next-year cost (mean) | Actually high-cost |
+|---|---|---|---|---|
+| Cost | 8.8% | 5.2 | $171,529 | 57.1% |
+| Health need | 10.1% | 11.3 | $74,116 | 29.2% |
+
+**Honest reading**
+- **No label bias shows up here, and that is expected:** Synthea generates care from disease rules
+  and does not appear to simulate unequal access to care, the mechanism behind the real-world
+  finding. This null result says nothing about models on real claims; what this project provides
+  is the **test**, ready to run on real data.
+- **The label decides who gets help.** The need model flags patients with **twice the chronic
+  conditions at less than half the cost**; only 29% of them are high-cost. Choosing the target is a
+  program decision (reduce spending vs. reach the sickest), not a modeling detail.
+- The Black share of flagged patients moves from 8.8% to 10.1%; without a confidence interval this
+  small shift is not claimed as a real effect.
+- Side finding: chronic conditions **peak around the 6th–7th cost-score decile and dip at the 8th–9th**,
+  so the highest predicted costs are not always the sickest patients (likely expensive one-off
+  episodes).
 
 ### Tests
-`python -m pytest -q test_router.py test_risk_dataset.py`: **70 unit tests**: 66 for the router
-(including every failure found in the held-out sets) and 4 for the risk dataset (no future
-information in features, feature values, medication cost proration, deterministic patient split).
+`python -m pytest -q test_router.py test_risk_dataset.py`: **72 unit tests**: 66 for the router
+(including every failure found in the held-out sets) and 6 for the risk dataset (no future
+information in features, outcome columns never used as features, feature values, health-need
+outcomes, medication cost proration, deterministic patient split). The leak guard was
+mutation-tested: weakening it makes two tests fail.
 
 ## Limitations
 - **Synthetic data**: Synthea is rule-generated; some values are clinically unrealistic (e.g. HbA1c
@@ -246,7 +288,8 @@ information in features, feature values, medication cost proration, deterministi
 - **Risk model**: Synthea costs follow its own price tables and disease rules, so real claims would
   be noisier (coding errors, gaps in coverage, billing quirks); one Synthea seed and one
   state (Massachusetts); Synthea output is not bit-identical across machines; no hyperparameter
-  search; cost label, not need.
+  search. The fairness test found no label bias, but Synthea likely does not model unequal access
+  to care, so it cannot show whether real-world bias exists.
 - **Rule-based coverage checks will always have gaps**: each new held-out set found new phrasings.
   The interpretation echo is the safety net for what the rules miss.
 - **Scope**: SQL covers 11 labs/vitals, visit counts (all / emergency / inpatient) and medication
@@ -299,6 +342,7 @@ cd ..
 python -m pytest -q test_risk_dataset.py
 python build_risk_dataset.py cohort/output/csv data/risk   # leakage-safe train/test parquet files
 python train_risk.py                                       # metrics, CIs, calibration, subgroups
+python fairness_risk.py                                    # same score, same need? cost vs. need label
 # other folders: python build_risk_dataset.py <csv_dir> <out_dir>; python train_risk.py <out_dir>
 ```
 
@@ -317,13 +361,15 @@ python train_risk.py                                       # metrics, CIs, calib
 | `eval_router.py` | RAG vs. SQL experiment |
 | `eval_routing.py`, `eval/` | Routing evaluation on paraphrase and held-out question sets |
 | `app.py` | Streamlit demo UI |
-| `build_risk_dataset.py` | Leakage-safe cohort: index dates, patient split, prorated costs, features |
+| `build_risk_dataset.py` | Leakage-safe cohort: index dates, patient split, prorated costs, features, cost and health-need outcomes |
+| `risk_models.py` | Shared feature selection (outcome columns excluded) and model settings |
 | `train_risk.py` | Baseline vs. logistic regression vs. gradient boosting (+ isotonic check); CIs, per-bin calibration intervals, subgroups |
+| `fairness_risk.py` | Label-choice bias test (Obermeyer et al. 2019): need at equal risk score; cost vs. need model |
 | `test_router.py`, `test_risk_dataset.py` | Unit tests |
 
 ## Next steps
 - Fresh held-out set for the latest router version
-- Risk model: need-based label alongside cost (fairness), SHAP explanations per patient
+- Risk model: SHAP explanations per patient; run the fairness test on real claims or EHR data
 - Care-gap detection (e.g. diabetes with HbA1c above target and no medication on record)
 - Prior-authorization assistant over public coverage policies, with a human reviewer in the loop
 - Validate on real de-identified data (MIMIC-IV)

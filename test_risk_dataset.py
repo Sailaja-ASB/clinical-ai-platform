@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 
 from build_risk_dataset import build, connect, cost_between, in_split
+from risk_models import feature_columns
 
 T0 = datetime(2025, 1, 1, tzinfo=timezone.utc)
 END = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -52,10 +53,32 @@ def test_future_events_change_label_but_never_features(tmp_path):
     write_cohort(tmp_path / "b", extra_future_events=True)
     before, after = build_row(tmp_path / "a"), build_row(tmp_path / "b")
 
-    features = [c for c in before.index if c not in ("future_cost", "patient_id", "index_date", "split")]
+    features = feature_columns(before.to_frame().T)
+    assert len(features) > 10
     for col in features:
         assert before[col] == after[col] or (pd.isna(before[col]) and pd.isna(after[col])), col
-    assert after.future_cost > before.future_cost  # the label DOES see the future
+    assert after.future_cost > before.future_cost  # the outcomes DO see the future
+    assert after.future_chronic_conditions > before.future_chronic_conditions
+    assert after.future_acute_visits > before.future_acute_visits
+
+
+def test_outcome_columns_are_never_features(tmp_path):
+    write_cohort(tmp_path, extra_future_events=True)
+    df, _ = build(connect(str(tmp_path)), T0, SPLIT, END)
+    df["high_cost"] = 1
+    features = feature_columns(df)
+    assert not [c for c in features if c.startswith(("future_", "high_"))]
+    assert not {"patient_id", "race", "ethnicity"} & set(features)
+    assert "prior_cost" in features and "age" in features
+
+
+def test_health_need_outcomes(tmp_path):
+    write_cohort(tmp_path, extra_future_events=True)
+    row = build_row(tmp_path)
+    # hypertension (since 2020) + diabetes (from 2025-03), both still active at the end of the outcome year
+    assert row.future_chronic_conditions == 2
+    # emergency exactly at T0 (counts: window is [T0, T0+365d)) + 2 inpatient stays in the outcome year
+    assert row.future_acute_visits == 3
 
 
 def test_feature_values(tmp_path):
@@ -68,6 +91,8 @@ def test_feature_values(tmp_path):
     assert row.lab_hba1c == pytest.approx(6.1)
     assert row.n_active_conditions == 1
     assert row.future_cost == pytest.approx(5000.0)          # the inpatient stay after T0
+    assert row.future_chronic_conditions == 1                # hypertension, never stopped
+    assert row.future_acute_visits == 1                      # that inpatient stay
 
 
 def test_medication_cost_is_prorated_across_windows(tmp_path):

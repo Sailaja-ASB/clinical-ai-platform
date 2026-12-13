@@ -5,6 +5,8 @@ Design
 - Train cohort: 80% of patients (deterministic hash split), indexed one year before the test cohort.
 - Test cohort: the OTHER 20% of patients, indexed at the latest year. Different people AND a later time.
 - Eligible at T0: alive, age >= 18, at least one encounter in the 2 years before T0.
+- Health-need outcomes (for the fairness analysis, never features): chronic conditions still active
+  at the end of the outcome year, and emergency + inpatient visits during it.
 - Cost = encounter claim costs + medication costs spread evenly over each prescription's active days.
 - Identity columns in patients.csv (names, SSN, address, ...) are never read.
 - Race and ethnicity are kept only for fairness evaluation, never as model features.
@@ -20,6 +22,8 @@ from datetime import timedelta
 
 import duckdb
 import pandas as pd
+
+from risk_models import feature_columns
 
 CSV_DIR = sys.argv[1] if len(sys.argv) > 1 else "cohort/output/csv"
 OUT_DIR = sys.argv[2] if len(sys.argv) > 2 else "data/risk"
@@ -131,14 +135,27 @@ def build(con, t0, split, end_of_data, condition_vocab=None):
         """, [code, t0, t0]).df().rename(columns={"v": f"lab_{name}"})
         labs.append(lab)
 
-    # --- label: only events in [t0, t1) ---
+    # --- outcomes: only events in [t0, t1) ---
     future = cost_between(con, t0, t1, end_of_data)
     future["future_cost"] = future.enc_cost + future.med_cost
+    # Health need (Obermeyer et al. 2019 use active chronic illnesses): disorders still active at the END
+    # of the outcome year, so short acute episodes (bronchitis, sinusitis) that resolved do not count.
+    need = con.execute("""
+        SELECT patient_id, COUNT(DISTINCT description) AS future_chronic_conditions FROM conditions
+        WHERE start_date < CAST(? AS DATE) AND (stop_date IS NULL OR stop_date >= CAST(? AS DATE))
+        GROUP BY 1
+    """, [t1, t1]).df()
+    acute = con.execute("""
+        SELECT patient_id, COUNT(*) AS future_acute_visits FROM encounters
+        WHERE start_time >= ? AND start_time < ? AND encounter_class IN ('emergency', 'inpatient')
+        GROUP BY 1
+    """, [t0, t1]).df()
 
     df = people
-    for part in [prior, visits, n_conditions, meds, *labs, future[["patient_id", "future_cost"]]]:
+    for part in [prior, visits, n_conditions, meds, *labs, future[["patient_id", "future_cost"]], need, acute]:
         df = df.merge(part, on="patient_id", how="left")
-    count_cols = ["prior_enc_cost", "prior_med_cost", "n_active_conditions", "n_active_meds", "future_cost"]
+    count_cols = ["prior_enc_cost", "prior_med_cost", "n_active_conditions", "n_active_meds", "future_cost",
+                  "future_chronic_conditions", "future_acute_visits"]
     count_cols += [f"visits_{c}" for c in VISIT_CLASSES]
     df[count_cols] = df[count_cols].fillna(0)
     df["prior_cost"] = df.prior_enc_cost + df.prior_med_cost
@@ -181,5 +198,5 @@ if __name__ == "__main__":
     for name, df in [("train", train), ("test", test)]:
         print(f"  {name:5s} {len(df):5d} patients | high-cost {df.high_cost.mean():5.1%} | "
               f"median prior cost ${df.prior_cost.median():,.0f} | median next-year cost ${df.future_cost.median():,.0f}")
-    print(f"  patient overlap between train and test: 0")
-    print(f"Features: {len([c for c in train.columns if c not in ('patient_id', 'race', 'ethnicity', 'future_cost', 'high_cost', 'index_date', 'split')])}")
+    print("  patient overlap between train and test: 0")
+    print(f"Features: {len(feature_columns(train))}")

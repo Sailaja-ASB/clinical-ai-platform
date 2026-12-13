@@ -24,7 +24,6 @@ import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.calibration import CalibratedClassifierCV
-from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.inspection import permutation_importance
 from sklearn.linear_model import LogisticRegression
@@ -32,15 +31,15 @@ from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_s
 from sklearn.pipeline import Pipeline, make_pipeline
 from sklearn.preprocessing import FunctionTransformer, StandardScaler
 
+from risk_models import SEED, feature_columns, gradient_boosting
+
 DATA = sys.argv[1] if len(sys.argv) > 1 else "data/risk"
-SEED = 42
 TOP_FRACTION = 0.10
 N_BOOT = 1000
-NOT_FEATURES = {"patient_id", "race", "ethnicity", "future_cost", "high_cost", "index_date", "split"}
 
 train = pd.read_parquet(f"{DATA}/train.parquet")
 test = pd.read_parquet(f"{DATA}/test.parquet")
-FEATURES = [c for c in train.columns if c not in NOT_FEATURES]
+FEATURES = feature_columns(train)  # excludes ids, race/ethnicity and every outcome column
 LAB_COLS = [c for c in FEATURES if c.startswith("lab_")]
 SKEWED = [c for c in FEATURES if c.endswith("_cost") or c.startswith("visits_") or c.startswith("n_active")]
 OTHER = [c for c in FEATURES if c not in LAB_COLS + SKEWED]
@@ -56,11 +55,6 @@ def logistic_regression():
         ("other", StandardScaler(), OTHER),
     ])
     return Pipeline([("pre", pre), ("lr", LogisticRegression(max_iter=2000, C=0.5))])
-
-
-def gradient_boosting():  # handles missing lab values natively
-    return HistGradientBoostingClassifier(max_iter=300, learning_rate=0.05, max_leaf_nodes=15,
-                                          l2_regularization=1.0, random_state=SEED)
 
 
 def gradient_boosting_isotonic():
