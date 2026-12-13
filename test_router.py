@@ -184,3 +184,47 @@ def test_new_time_windows():
     assert (as_of - start).days == 90 and label == "in the last 90 days"
     assert parse_window("past 2 yrs", as_of)[2] == "in the last 2 years"
     assert parse_window("recently", as_of)[2] == "ever"
+
+
+# ---- held-out v3 unsafe failures ----------------------------------------------------------------
+@pytest.mark.parametrize("question, llm_intent", [
+    ("How many PT sessions in the last 90 days?", {"route": "count_visits"}),
+    ("How many physical therapy sessions this year?", {"route": "count_visits"}),
+    ("How many doctor visits in 2025?", {"route": "count_visits"}),
+    ("Number of lab tests last year?", {"route": "count_visits"}),
+    ("Were there more hospital admissions this year than last year?", {"route": "count_visits", "visit_type": "inpatient"}),
+    ("Compare her ER visits in 2025 vs 2026", {"route": "count_visits", "visit_type": "emergency"}),
+    ("Is pt currently on any beta-blockers?", {"route": "medications", "drug": "beta-blockers"}),
+])
+def test_v3_unsafe_cases_go_to_rag(question, llm_intent):
+    from router import intent_to_route
+    route, params = intent_to_route({**BASE_INTENT, **llm_intent}, question)
+    assert route == "rag" and params.get("reason"), (route, params)
+    assert classify(question)[0] == "rag"
+
+
+@pytest.mark.parametrize("question, drug, expected", [
+    ("When was amlodipine last prescribed?", "amlodipine", True),
+    ("Has she been on metformin?", "metformin", True),           # named drug, no tense cue -> all time
+    ("Is aspirin still on the active med list?", "aspirin", False),
+    ("Is pt currently on insulin?", "insulin", False),
+    ("Is the patient on insulin?", "insulin", False),
+    ("Does she use an inhaler for her asthma?", "inhaler", False),
+    ("What has been prescribed for her hypertension over the years?", None, True),
+])
+def test_current_vs_history_is_deterministic(question, drug, expected):
+    from router import wants_history
+    assert wants_history(question.lower(), drug, llm_history=not expected) is expected  # LLM guess ignored
+
+
+@pytest.mark.parametrize("question", [
+    "How frequently did she visit the emergency room over the past year?",
+    "How many emergency department visits has the patient had in the last 12 months?",
+    "How many ER trips in the last 6 months?",
+    "Total number of visits last year",
+    "How many appointments did she have in 2024?",
+    "How many inpatient stays in the past 2 years?",
+])
+def test_whitelist_keeps_real_visit_counts(question):
+    from router import unsupported_reason
+    assert unsupported_reason("sql:count_visits", question) is None

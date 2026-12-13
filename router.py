@@ -70,10 +70,27 @@ UNSUPPORTED_VISIT = re.compile(
     r"|physical therapy|home health|follow-?ups?|annual"
 )
 
+# Count questions must count VISITS. Whitelist of visit nouns, and of words allowed right before them.
+VISIT_NOUN = re.compile(r"([a-z']+)\s+(visits?|encounters?|appointments?|admissions?|stays?|trips?|hospitali[sz]ations?)\b")
+VISIT_QUALIFIERS_OK = {
+    "er", "ed", "emergency", "room", "department", "inpatient", "hospital", "total", "all", "any", "many", "of",
+    "her", "his", "their", "the", "patient's", "pt's", "these", "those", "had", "have", "has", "prior", "previous",
+    "recent", "past", "separate", "different", "such",
+    "she", "he", "they", "patient", "pt", "did", "to", "a", "an", "for", "its",  # "did she visit the ER"
+}
+# Things people count that are NOT encounters in our data
+NOT_A_VISIT = re.compile(
+    r"\b(?:sessions?|classes|calls?|procedures?|tests?|labs?|surger(?:y|ies)|therap(?:y|ies)|infusions?"
+    r"|injections?|shots?|doses?|refills?|messages?|consults?|referrals?)\b"
+)
+# "more admissions this year THAN last year": our SQL answers one window, not a comparison
+COMPARISON = re.compile(r"\bthan\b|\bcompar(?:e|ed|ing|ison)\b|\bvs\.?(?=\s)|\bversus\b|\bdifference\b")
+
 # Drug CLASSES: we have no class -> drug mapping, so a name search would wrongly return "None"
 DRUG_CLASS = re.compile(
     r"antibiotic|antiviral|antifungal|\bstatins?\b|blood thinner|anticoagulant|painkiller|pain med"
     r"|steroid|antidepressant|antihypertensive|\bvaccines?\b|\bshots?\b|\bsupplements?\b|\bvitamins?\b"
+    r"|beta[- ]?blockers?|ace inhibitors?|\barbs?\b|diuretics?|insulins\b|opioids? (?:pain|med)|sedatives?"
 )
 
 # Any time expression; if parse_window() cannot read it, SQL cannot honor it
@@ -91,11 +108,19 @@ def unsupported_reason(route, question):
     q = question.lower()
     if m := OUT_OF_SCOPE.search(q):
         return f"needs something SQL cannot compute ('{m.group(0)}')"
+    if m := COMPARISON.search(q):
+        return f"comparisons are not supported ('{m.group(0)}')"
     if route == "sql:latest_lab":
         return None
     if route == "sql:count_visits":
         if m := UNSUPPORTED_VISIT.search(q):
             return f"visit type '{m.group(0)}' is not in the encounter data"
+        if m := NOT_A_VISIT.search(q):
+            return f"'{m.group(0)}' are not visits in the encounter data"
+        for qualifier, noun in VISIT_NOUN.findall(q):
+            # whitelist: the word right before "visits" must be one we can filter by (or a filler word)
+            if qualifier not in VISIT_QUALIFIERS_OK:
+                return f"visit type '{qualifier} {noun}' is not in the encounter data"
         if TIME_WORDS.search(q) and parse_window(q, _ANY_DATE)[2] == "ever":
             return "time window not understood"
     if route == "sql:medications":
@@ -111,6 +136,26 @@ TREND = re.compile(
     r"\btrend|\bchang(?:e|ed|es|ing)\b|\bover time\b|\bhistory\b|\bgoing (?:up|down)\b|\bimprov|\bworse"
     r"|\blast (?:\d+|two|three|four|five|few|several) (?:readings|results|values|measurements)\b|\breadings\b"
 )
+
+# Wording that asks about CURRENT medications; otherwise a named-drug question means all-time history
+CURRENT_MEDS = re.compile(
+    r"\bcurrent(?:ly)?\b|\bactive\b|\bstill\b|\bnow\b|\bright now\b|\bthese days\b|\bat present\b"
+    r"|\b(?:is|are) (?:she|he|they|pt|the patient|patient) (?:on|taking|using)\b"
+    r"|\b(?:does|do) (?:she|he|they|pt|the patient|patient) (?:use|take|have)\b"
+)
+HISTORY_MEDS = re.compile(r"\bever\b|\bhistory\b|\bpast\b|\bprevious|\bover the years\b|\bwhen was\b|\blast prescribed\b")
+
+
+def wants_history(q, drug, llm_history=None):
+    """Deterministic current-vs-history decision for medication questions."""
+    if CURRENT_MEDS.search(q):
+        return False
+    if HISTORY_MEDS.search(q):
+        return True
+    if drug:  # "Has she been on metformin?" with no tense cue -> look at all time
+        return True
+    return bool(llm_history) if llm_history is not None else False
+
 
 # Words an LLM or regex may extract as a "drug" that are not drug names
 NOT_A_DRUG = {"", "none", "null", "n/a", "na", "unknown", "any", "anything", "all", "some", "medication",
@@ -202,7 +247,7 @@ def _classify_rules(question):
         return "sql:medications", {
             "condition": normalize_condition(raw_condition or q) or raw_condition,
             "drug": drug_name,
-            "history": bool(re.search(r"\bever\b|\bhistory\b|\bpast\b|\bprevious", q)),
+            "history": wants_history(q, drug_name),
         }
     for lab, (codes, pattern) in LABS.items():
         if re.search(pattern, q):
@@ -308,7 +353,8 @@ def intent_to_route(intent, question):
         drug = _clean(intent.get("drug"))
         if drug in NOT_A_DRUG or (drug and drug not in q):
             drug = None
-        route, params = "sql:medications", {"condition": condition, "drug": drug, "history": bool(intent.get("history"))}
+        route, params = "sql:medications", {"condition": condition, "drug": drug,
+                                            "history": wants_history(q, drug, intent.get("history"))}
     if route != "rag" and (reason := unsupported_reason(route, q)):
         return "rag", {"reason": reason}
     return route, params
@@ -398,6 +444,18 @@ class SqlAnswerer:
         scope = "ever prescribed" if history else "currently active"
         target = f" for {condition}" if condition else ""
         target += f" matching '{drug}'" if drug else ""
+        if not rows and drug and not history:
+            past = self.con.execute(
+                """SELECT med_request_id, display, status, authored_on FROM medications
+                   WHERE patient_id = ? AND display ILIKE ? ORDER BY authored_on DESC LIMIT 1""",
+                [patient_id, f"%{drug}%"]).fetchone()
+            if past:  # not active now, but it IS in the history: say so instead of a bare "None"
+                return {
+                    "status": "answered",
+                    "answer": f"No active prescription matching '{drug}'. It was last prescribed on "
+                              f"{past[3]:%Y-%m-%d} ({past[1]}, status: {past[2]}).",
+                    "evidence": [{"table": "medications", "row_id": past[0], "date": f"{past[3]:%Y-%m-%d}", "detail": past[1]}],
+                }
         if not rows:
             total = self.con.execute("SELECT COUNT(*) FROM medications WHERE patient_id = ?", [patient_id]).fetchone()[0]
             # Documented negative: the prescription record exists and contains none of these
@@ -410,7 +468,7 @@ class SqlAnswerer:
         latest = {}
         for r in rows:  # newest first, so keep the first row per drug
             latest.setdefault(r[1], r)
-        names = "; ".join(f"{name} (last {r[3]:%Y-%m-%d})" for name, r in latest.items())
+        names = "; ".join(f"{name} (last {r[3]:%Y-%m-%d}{', ' + r[2] if history else ''})" for name, r in latest.items())
         return {
             "status": "answered", "answer": f"{len(latest)} {scope} medication(s){target}: {names}.",
             "evidence": [{"table": "medications", "row_id": r[0], "date": f"{r[3]:%Y-%m-%d}", "detail": r[1]} for r in latest.values()],
