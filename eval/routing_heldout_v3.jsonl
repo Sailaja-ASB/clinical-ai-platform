@@ -1,0 +1,20 @@
+{"question": "Latest serum creatinine?", "route": "sql:latest_lab", "params": {"lab": "creatinine", "trend": false}}
+{"question": "What's the most recent resting HR?", "route": "sql:latest_lab", "params": {"lab": "heart rate", "trend": false}}
+{"question": "How's hemoglobin trending over the past 6 months?", "route": "rag", "params": {}}
+{"question": "Any change in BMI over the last year?", "route": "sql:latest_lab", "params": {"lab": "BMI", "trend": true}}
+{"question": "How many inpatient admissions in the past 6 months?", "route": "sql:count_visits", "params": {"encounter_class": "IMP", "window": "in the last 6 months"}}
+{"question": "How many wellness visits in the last 2 yrs?", "route": "rag", "params": {}}
+{"question": "Any telehealth visits this month? How many?", "route": "rag", "params": {}}
+{"question": "How many PT sessions in the last 90 days?", "route": "rag", "params": {}}
+{"question": "Any active inhalers on file?", "route": "sql:medications", "params": {"condition": null, "drug": "inhaler", "history": false}}
+{"question": "What's pt taking for hypothyroidism?", "route": "rag", "params": {}}
+{"question": "When was amlodipine last prescribed?", "route": "sql:medications", "params": {"condition": null, "drug": "amlodipine", "history": true}}
+{"question": "Is aspirin still on the active med list?", "route": "sql:medications", "params": {"condition": null, "drug": "aspirin", "history": false}}
+{"question": "Any mention of falls in recent notes?", "route": "rag", "params": {}}
+{"question": "What did the last progress note say about appetite?", "route": "rag", "params": {}}
+{"question": "Any documented concerns about med adherence?", "route": "rag", "params": {}}
+{"question": "What symptoms were reported at the last follow-up?", "route": "rag", "params": {}}
+{"question": "Latest vitamin B12 level on file?", "route": "rag", "params": {}}
+{"question": "Why was the last antibiotic stopped?", "route": "rag", "params": {}}
+{"question": "Were there more hospital admissions this year than last year?", "route": "rag", "params": {}}
+{"question": "Is pt currently on any beta-blockers?", "route": "rag", "params": {}}
