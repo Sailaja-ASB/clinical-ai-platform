@@ -66,7 +66,11 @@ class PatientRetriever:
 
         # 1) BM25 ranking (keyword match)
         bm25_scores = self._bm25(patient_id).get_scores(tokenize(query))
-        bm25_rank = rows[np.argsort(-bm25_scores)[:candidates]]
+        order = np.argsort(-bm25_scores)
+        # Only chunks that share at least one query word may vote; zero-score
+        # chunks are in arbitrary order and would only add noise to the fusion.
+        order = order[bm25_scores[order] > 0][:candidates]
+        bm25_rank = rows[order]
 
         # 2) Dense ranking (meaning match): cosine similarity of normalized vectors
         q = self.model.encode([query], normalize_embeddings=True)[0]
