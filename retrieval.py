@@ -48,7 +48,8 @@ class PatientRetriever:
             raise RuntimeError("Embeddings are out of date; run build_embeddings.py again.")
         self.vectors = np.load("data/chunk_embeddings.npy")
         with open("data/embedding_meta.json", encoding="utf-8") as fh:
-            self.model = SentenceTransformer(json.load(fh)["model"])
+            self.model_name = json.load(fh)["model"]
+        self.model = SentenceTransformer(self.model_name)
 
         self.rows_by_patient = {}
         for i, c in enumerate(self.chunks):
@@ -59,7 +60,10 @@ class PatientRetriever:
         rows = self.rows_by_patient[patient_id]
         return BM25Okapi([tokenize(self.chunks[i]["text"]) for i in rows])
 
-    def search(self, patient_id, query, k=5, candidates=50):
+    def search(self, patient_id, query, k=5, candidates=50, mode="hybrid"):
+        """mode: "hybrid" (default), "bm25" or "dense" - the last two are for evaluation."""
+        if mode not in ("hybrid", "bm25", "dense"):
+            raise ValueError(f"Unknown mode: {mode}")
         if patient_id not in self.rows_by_patient:
             raise KeyError(f"Unknown patient_id: {patient_id}")
         rows = np.array(self.rows_by_patient[patient_id])  # this patient's chunks only
@@ -78,8 +82,9 @@ class PatientRetriever:
         dense_rank = rows[np.argsort(-dense_scores)[:candidates]]
 
         # 3) Reciprocal Rank Fusion: reward chunks ranked high by either method
+        rankings = {"hybrid": (bm25_rank, dense_rank), "bm25": (bm25_rank,), "dense": (dense_rank,)}[mode]
         fused = {}
-        for ranking in (bm25_rank, dense_rank):
+        for ranking in rankings:
             for position, row in enumerate(ranking):
                 fused[row] = fused.get(row, 0.0) + 1.0 / (RRF_K + position + 1)
         top = sorted(fused, key=fused.get, reverse=True)[:k]
