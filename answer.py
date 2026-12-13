@@ -11,6 +11,7 @@ Usage:
     python answer.py <patient_id> "your question"
 """
 import json
+import re
 import sys
 
 import requests
@@ -40,11 +41,21 @@ ANSWER_SCHEMA = {
 }
 
 
-def build_prompt(question, chunks):
+TIME_RULES = """Time rules:
+- Today's date is {as_of}. Sources are sorted newest first.
+- "Most recent" / "latest" means the value from the source with the latest date.
+- Only use sources inside the time window the question asks about.
+- When counting visits, count each distinct date once (a visit record and a note can describe the same visit)."""
+
+RECENT = re.compile(r"\b(?:latest|most recent|newest|current(?:ly)?)\b")
+
+
+def build_prompt(question, chunks, as_of=None):
     sources = "\n\n".join(
         f"[S{i}] ({c['note_date']:%Y-%m-%d}, {c['section']})\n{c['text']}" for i, c in enumerate(chunks, 1)
     )
-    return f"Sources:\n{sources}\n\nQuestion: {question}"
+    rules = TIME_RULES.format(as_of=f"{as_of:%Y-%m-%d}") + "\n\n" if as_of is not None else ""
+    return f"{rules}Sources:\n{sources}\n\nQuestion: {question}"
 
 
 def call_llm(prompt):
@@ -86,10 +97,28 @@ def validate(raw, chunks):
     }
 
 
-def answer(retriever, patient_id, question):
-    chunks = retriever.search(patient_id, question, k=TOP_K, mode="hybrid_rerank")
-    raw = call_llm(build_prompt(question, chunks))
-    return validate(raw, chunks)
+def answer(retriever, patient_id, question, as_of=None):
+    """as_of=None: plain RAG. as_of=<datetime>: time-aware RAG (date-window filter,
+    newest-first ordering for 'latest' questions, and time rules in the prompt)."""
+    if as_of is None:
+        chunks = retriever.search(patient_id, question, k=TOP_K, mode="hybrid_rerank")
+        return validate(call_llm(build_prompt(question, chunks)), chunks)
+
+    from router import parse_window  # same time-window parser the SQL route uses
+
+    q = question.lower()
+    start, end, _ = parse_window(q, as_of)
+    recent = bool(RECENT.search(q))
+    chunks = retriever.search(
+        patient_id, question, mode="hybrid_rerank",
+        k=10 if start is not None else TOP_K,  # counting needs to see more records
+        date_from=start, date_to=end, recent_first=recent,
+    )
+    chunks.sort(key=lambda c: c["note_date"], reverse=True)  # newest first in the prompt
+    if not chunks:
+        return {"status": "not_documented", "answer": "No records in the requested time window.",
+                "citations": [], "dropped_citations": []}
+    return validate(call_llm(build_prompt(question, chunks, as_of)), chunks)
 
 
 if __name__ == "__main__":

@@ -1,9 +1,11 @@
-"""Embed every note chunk once and save the vectors for dense retrieval.
+"""Embed every chunk of a corpus once and save the vectors for dense retrieval.
 
-Writes:
-  data/chunk_embeddings.npy   float32 matrix, one normalized row per chunk
-  data/chunk_ids.txt          chunk_id for each row (same order)
-  data/embedding_meta.json    which model produced the vectors
+Usage:
+    python build_embeddings.py            # corpus "notes" (note_chunks)
+    python build_embeddings.py all        # corpus "all"   (notes + structured facts)
+
+Writes the embeddings, chunk ids and model name to the files listed in
+retrieval.CORPORA for that corpus.
 """
 import json
 import sys
@@ -12,11 +14,14 @@ import duckdb
 import numpy as np
 from sentence_transformers import SentenceTransformer
 
-DB_PATH = "data/clinical.duckdb"
-MODEL_NAME = sys.argv[1] if len(sys.argv) > 1 else "sentence-transformers/all-MiniLM-L6-v2"
+from retrieval import CORPORA, DB_PATH
+
+CORPUS = sys.argv[1] if len(sys.argv) > 1 else "notes"
+MODEL_NAME = sys.argv[2] if len(sys.argv) > 2 else "sentence-transformers/all-MiniLM-L6-v2"
+TABLE, VEC_PATH, IDS_PATH, META_PATH = CORPORA[CORPUS]
 
 con = duckdb.connect(DB_PATH, read_only=True)
-rows = con.execute("SELECT chunk_id, chunk_text FROM note_chunks ORDER BY chunk_id").fetchall()
+rows = con.execute(f"SELECT chunk_id, chunk_text FROM {TABLE} ORDER BY chunk_id").fetchall()
 con.close()
 chunk_ids = [r[0] for r in rows]
 texts = [r[1] for r in rows]
@@ -31,10 +36,10 @@ vectors = model.encode(
     convert_to_numpy=True,
 ).astype(np.float32)
 
-np.save("data/chunk_embeddings.npy", vectors)
-with open("data/chunk_ids.txt", "w", encoding="utf-8") as fh:
+np.save(VEC_PATH, vectors)
+with open(IDS_PATH, "w", encoding="utf-8") as fh:
     fh.write("\n".join(chunk_ids))
-with open("data/embedding_meta.json", "w", encoding="utf-8") as fh:
+with open(META_PATH, "w", encoding="utf-8") as fh:
     json.dump({"model": MODEL_NAME, "dim": int(vectors.shape[1]), "n_chunks": len(chunk_ids)}, fh, indent=2)
 
-print(f"Saved {vectors.shape[0]:,} x {vectors.shape[1]} embeddings to data/chunk_embeddings.npy")
+print(f"Saved {vectors.shape[0]:,} x {vectors.shape[1]} embeddings to {VEC_PATH}")
