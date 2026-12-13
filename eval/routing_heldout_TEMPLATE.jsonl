@@ -1,0 +1,4 @@
+{"question": "WRITE YOUR OWN QUESTION HERE", "route": "sql:latest_lab", "params": {"lab": "HbA1c", "trend": false}}
+{"question": "WRITE YOUR OWN QUESTION HERE", "route": "sql:count_visits", "params": {"encounter_class": "EMER", "window": "in the last 12 months"}}
+{"question": "WRITE YOUR OWN QUESTION HERE", "route": "sql:medications", "params": {"condition": "hypertension", "drug": null, "history": false}}
+{"question": "WRITE YOUR OWN QUESTION HERE", "route": "rag", "params": {}}

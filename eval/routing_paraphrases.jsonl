@@ -1,0 +1,50 @@
+{"question": "What's her A1C these days?", "route": "sql:latest_lab", "params": {"lab": "HbA1c", "trend": false}}
+{"question": "Most recent hemoglobin A1c?", "route": "sql:latest_lab", "params": {"lab": "HbA1c", "trend": false}}
+{"question": "Can you pull up his last blood pressure reading?", "route": "sql:latest_lab", "params": {"lab": "blood pressure", "trend": false}}
+{"question": "What did her BP look like at the last check?", "route": "sql:latest_lab", "params": {"lab": "blood pressure", "trend": false}}
+{"question": "How much does he weigh now?", "route": "sql:latest_lab", "params": {"lab": "body weight", "trend": false}}
+{"question": "Current BMI?", "route": "sql:latest_lab", "params": {"lab": "BMI", "trend": false}}
+{"question": "Give me the LDL numbers over time", "route": "sql:latest_lab", "params": {"lab": "LDL cholesterol", "trend": true}}
+{"question": "Where is her kidney function at?", "route": "sql:latest_lab", "params": {"lab": "eGFR", "trend": false}}
+{"question": "What was the last fasting sugar level?", "route": "sql:latest_lab", "params": {"lab": "glucose", "trend": false}}
+{"question": "Latest total cholesterol result", "route": "sql:latest_lab", "params": {"lab": "total cholesterol", "trend": false}}
+{"question": "What has his pulse been running?", "route": "sql:latest_lab", "params": {"lab": "heart rate", "trend": false}}
+{"question": "Show me how her glycated hemoglobin has changed", "route": "sql:latest_lab", "params": {"lab": "HbA1c", "trend": true}}
+{"question": "Creatinine on the most recent labs?", "route": "sql:latest_lab", "params": {"lab": "creatinine", "trend": false}}
+{"question": "Is her sugar control improving? Show the A1c history", "route": "sql:latest_lab", "params": {"lab": "HbA1c", "trend": true}}
+{"question": "Number of times she went to the ER this past year", "route": "sql:count_visits", "params": {"encounter_class": "EMER", "window": "in the last 12 months"}}
+{"question": "How often has he been to the emergency department in the last 12 months?", "route": "sql:count_visits", "params": {"encounter_class": "EMER", "window": "in the last 12 months"}}
+{"question": "Count of hospital admissions", "route": "sql:count_visits", "params": {"encounter_class": "IMP", "window": "ever"}}
+{"question": "How many times was she hospitalized in 2025?", "route": "sql:count_visits", "params": {"encounter_class": "IMP", "window": "in 2025"}}
+{"question": "Total number of visits last year", "route": "sql:count_visits", "params": {"encounter_class": null, "window": "in the last 12 months"}}
+{"question": "How many ED visits did the patient have?", "route": "sql:count_visits", "params": {"encounter_class": "EMER", "window": "ever"}}
+{"question": "How many inpatient stays in the past 2 years?", "route": "sql:count_visits", "params": {"encounter_class": "IMP", "window": "in the last 2 years"}}
+{"question": "ER trips in the last 6 months?", "route": "sql:count_visits", "params": {"encounter_class": "EMER", "window": "in the last 6 months"}}
+{"question": "How many appointments did she have in 2024?", "route": "sql:count_visits", "params": {"encounter_class": null, "window": "in 2024"}}
+{"question": "How frequently did she visit the emergency room over the past year?", "route": "sql:count_visits", "params": {"encounter_class": "EMER", "window": "in the last 12 months"}}
+{"question": "How many times has he been admitted?", "route": "sql:count_visits", "params": {"encounter_class": "IMP", "window": "ever"}}
+{"question": "Is he on anything for his blood pressure?", "route": "sql:medications", "params": {"condition": "hypertension", "drug": null, "history": false}}
+{"question": "What is she currently prescribed?", "route": "sql:medications", "params": {"condition": null, "drug": null, "history": false}}
+{"question": "List all active prescriptions", "route": "sql:medications", "params": {"condition": null, "drug": null, "history": false}}
+{"question": "Has she ever been on metformin?", "route": "sql:medications", "params": {"condition": null, "drug": "metformin", "history": true}}
+{"question": "Any diabetes meds?", "route": "sql:medications", "params": {"condition": "diabetes", "drug": null, "history": false}}
+{"question": "Which drugs is the patient using for high cholesterol?", "route": "sql:medications", "params": {"condition": "hyperlipidemia", "drug": null, "history": false}}
+{"question": "Does she use an inhaler for her asthma?", "route": "sql:medications", "params": {"condition": "asthma", "drug": null, "history": false}}
+{"question": "Was he ever given amoxicillin?", "route": "sql:medications", "params": {"condition": null, "drug": "amoxicillin", "history": true}}
+{"question": "What pills is she on right now?", "route": "sql:medications", "params": {"condition": null, "drug": null, "history": false}}
+{"question": "Show the full medication history", "route": "sql:medications", "params": {"condition": null, "drug": null, "history": true}}
+{"question": "Is the patient on insulin?", "route": "sql:medications", "params": {"condition": null, "drug": "insulin", "history": false}}
+{"question": "What has been prescribed for her hypertension over the years?", "route": "sql:medications", "params": {"condition": "hypertension", "drug": null, "history": true}}
+{"question": "Is she getting treatment for heart failure?", "route": "sql:medications", "params": {"condition": "heart failure", "drug": null, "history": false}}
+{"question": "Has the patient had a chest cold or lung infection?", "route": "rag", "params": {}}
+{"question": "Summarize her social history", "route": "rag", "params": {}}
+{"question": "Does he smoke?", "route": "rag", "params": {}}
+{"question": "What was the reason for the visit in August?", "route": "rag", "params": {}}
+{"question": "Any history of substance use?", "route": "rag", "params": {}}
+{"question": "Describe the patient's main health problems", "route": "rag", "params": {}}
+{"question": "Has she ever had surgery?", "route": "rag", "params": {}}
+{"question": "What did the doctor note about her weight loss goals?", "route": "rag", "params": {}}
+{"question": "Is there any mention of medication side effects in the notes?", "route": "rag", "params": {}}
+{"question": "Does the patient have any allergies?", "route": "rag", "params": {}}
+{"question": "What is the patient's employment situation?", "route": "rag", "params": {}}
+{"question": "Has she been counseled about her diet?", "route": "rag", "params": {}}

@@ -7,18 +7,31 @@ Routes:
   sql:latest_lab     "What was the latest HbA1c?"          -> observations
   sql:count_visits   "How many ER visits in the last year?" -> encounters
   sql:medications    "What medications is she taking?"      -> medications
-  rag                anything else                          -> answer.py
+  rag                anything else                          -> answer.py (time-aware)
+
+Two classifiers decide the route:
+  classify()       regex rules: instant, but brittle to new phrasing
+  classify_llm()   local LLM with structured output: understands paraphrases;
+                   falls back to regex if the LLM is unavailable
+
+Safety: a medication question about a condition we cannot map to a diagnosis
+term in the records is sent to RAG instead of answering a possibly false "None".
 
 Usage:
-    python router.py <patient_id> "your question"
+    python router.py <patient_id> "your question"            # LLM classifier
+    python router.py <patient_id> "your question" --regex    # regex classifier
 """
+import json
 import re
 import sys
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import duckdb
 
+_ANY_DATE = datetime(2000, 1, 1, tzinfo=timezone.utc)  # only the window *label* is needed here
 DB_PATH = "data/clinical.duckdb"
+OLLAMA_URL = "http://localhost:11434/api/chat"
+CLASSIFIER_MODEL = "qwen2.5:3b"
 
 # lab name -> (LOINC codes, regex that recognizes it in a question). Order matters:
 # specific patterns (LDL, HDL) are checked before the general "cholesterol".
@@ -41,6 +54,31 @@ VISIT_TYPES = {
     "IMP": r"inpatient|hospitali[sz]|admitted|admission|hospital stay",
 }
 
+# Everyday words -> the diagnosis term used in the medication "reason" field.
+# Built from the reason vocabulary in the data (SELECT DISTINCT reason FROM medications).
+CONDITION_TERMS = {
+    "hypertension": r"hypertension|blood pressure|\bbp\b|\bhtn\b",
+    "diabetes": r"diabet|blood sugar|\bsugars?\b|\bt2dm\b|\ba1c\b",
+    "hyperlipidemia": r"hyperlipid|cholesterol|\blipids?\b",
+    "asthma": r"asthma",
+    "heart failure": r"heart failure|\bchf\b",
+    "emphysema": r"emphysema|\bcopd\b",
+    "opioid abuse": r"opioid",
+    "seizure": r"seizure|epilep",
+    "osteoarthritis": r"arthritis",
+    "osteoporosis": r"osteoporosis",
+    "posttraumatic stress": r"ptsd|post-?traumatic",
+    "dermatitis": r"dermatitis|eczema",
+}
+
+
+def normalize_condition(text):
+    """'his blood pressure' -> 'hypertension'; unknown terms -> None."""
+    if not text:
+        return None
+    t = text.lower()
+    return next((term for term, pattern in CONDITION_TERMS.items() if re.search(pattern, t)), None)
+
 
 def parse_window(q, as_of):
     """Return (start, end, label) for phrases like 'last year', 'in 2025', 'last 6 months'."""
@@ -49,7 +87,7 @@ def parse_window(q, as_of):
         return f"{year}-01-01", f"{year + 1}-01-01", f"in {year}"
     if m := re.search(r"\b(?:last|past) (\d+) (month|year)s?\b", q):
         n, unit = int(m.group(1)), m.group(2)
-        days = n * (365 if unit == "year" else 30)
+        days = n * 365 if unit == "year" else round(n * 365 / 12)  # 12 months = 365 days
         return as_of - timedelta(days=days), as_of, f"in the last {n} {unit}s"
     if re.search(r"\b(?:last|past) (?:year|12 months)\b", q):
         return as_of - timedelta(days=365), as_of, "in the last 12 months"
@@ -57,21 +95,22 @@ def parse_window(q, as_of):
 
 
 def classify(question):
-    """Pure function: question -> (route, params). Easy to unit-test."""
+    """Regex classifier: question -> (route, params). Instant and easy to unit-test."""
     q = question.lower()
     if re.search(r"\bhow many\b|\bnumber of\b|\bcount\b", q) and re.search(
         r"visit|admission|admitted|hospital|\ber\b|emergency|encounter", q
     ):
         visit_class = next((c for c, pat in VISIT_TYPES.items() if re.search(pat, q)), None)
-        return "sql:count_visits", {"encounter_class": visit_class}
+        return "sql:count_visits", {"encounter_class": visit_class, "window_text": q}
     if re.search(r"\bmedications?\b|\bmeds\b|\bprescri|\bdrugs?\b|\btak(?:e|es|en|ing)\b", q):
         cond = re.search(r"\bfor (?:his |her |their |the patient's )?([a-z][a-z \-]+?)\??$", q)
         drug = re.search(r"\b(?:prescribed|taken|take|takes|taking|on)\s+([a-z][a-z\-]+)\??$", q)
         drug_name = drug.group(1) if drug else None
         if drug_name in {"medications", "medication", "meds", "anything", "any", "drugs"}:
             drug_name = None
+        raw_condition = cond.group(1).strip() if cond else None
         return "sql:medications", {
-            "condition": cond.group(1).strip() if cond else None,
+            "condition": normalize_condition(raw_condition or q) or raw_condition,
             "drug": drug_name,
             "history": bool(re.search(r"\bever\b|\bhistory\b|\bpast\b|\bprevious", q)),
         }
@@ -82,6 +121,113 @@ def classify(question):
     return "rag", {}
 
 
+# ---------------------------------------------------------------- LLM classifier
+INTENT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "route": {"type": "string", "enum": ["latest_lab", "count_visits", "medications", "other"]},
+        "lab": {"type": "string", "enum": list(LABS) + ["none"]},
+        "trend": {"type": "boolean"},
+        "visit_type": {"type": "string", "enum": ["emergency", "inpatient", "any"]},
+        "months_back": {"type": "integer"},
+        "year": {"type": "integer"},
+        "condition": {"type": "string"},
+        "drug": {"type": "string"},
+        "history": {"type": "boolean"},
+    },
+    "required": ["route", "lab", "trend", "visit_type", "months_back", "year", "condition", "drug", "history"],
+}
+
+INTENT_PROMPT = f"""You classify questions a clinician asks about ONE patient's record. Reply in JSON.
+
+route:
+- "latest_lab": asks for a lab value or vital sign (current, latest, or how it changed). Labs: {", ".join(LABS)}.
+- "count_visits": asks HOW MANY / HOW OFTEN visits, ER/ED trips, admissions or hospital stays happened.
+- "medications": asks what the patient takes / is prescribed / is on / was given, for a condition or a named drug.
+- "other": anything else (symptoms, history, notes, summaries, social history, allergies, procedures, reasons, advice).
+Fields (use these defaults when not mentioned: lab "none", trend false, visit_type "any", months_back 0, year 0, condition "", drug "", history false):
+- lab: which lab (only for latest_lab). trend: true if they want values over time / history / change.
+- visit_type: "emergency" (ER, ED, emergency room), "inpatient" (admitted, hospitalized, hospital stay), or "any".
+- months_back: time window in months (last year = 12, last 2 years = 24). year: a calendar year like 2025.
+- condition: the disease the medication is for, in plain words. drug: a specific drug name.
+- history: true if they ask about past or all-time medications, false for current ones.
+
+Examples:
+"latest potassium?" is not in the lab list -> {{"route": "other", ...}}
+"How has his HDL changed?" -> route latest_lab, lab "HDL cholesterol", trend true
+"Hospital stays since 2023?" -> route count_visits, visit_type "inpatient"
+"Any ED visits in the past 3 months?" -> route count_visits, visit_type "emergency", months_back 3
+"Is she on something for her gout?" -> route medications, condition "gout"
+"Did he ever get ciprofloxacin?" -> route medications, drug "ciprofloxacin", history true
+"What did the nurse write about his diet?" -> route other"""
+
+
+def classify_llm(question, timeout=60):
+    """LLM classifier with structured output. Falls back to regex if the LLM fails."""
+    import requests
+
+    try:
+        response = requests.post(OLLAMA_URL, json={
+            "model": CLASSIFIER_MODEL,
+            "messages": [{"role": "system", "content": INTENT_PROMPT}, {"role": "user", "content": question}],
+            "format": INTENT_SCHEMA, "stream": False, "options": {"temperature": 0},
+        }, timeout=timeout)
+        response.raise_for_status()
+        intent = json.loads(response.json()["message"]["content"])
+    except Exception:  # LLM down or bad output: the regex router still works
+        return classify(question)
+    return intent_to_route(intent, question)
+
+
+EMPTY = {"", "none", "null", "n/a", "na", "unknown"}
+TIME_WORDS = re.compile(r"\b(?:year|years|month|months|week|weeks|since|recent|recently|ago|(?:19|20)\d{2})\b")
+
+
+def _clean(value):
+    value = (value or "").strip().lower()
+    return None if value in EMPTY else value
+
+
+def intent_to_route(intent, question):
+    """Turn the LLM's JSON into the same (route, params) shape as the regex classifier.
+
+    Division of labor: the LLM decides the INTENT; deterministic code checks the details.
+    - Time windows are parsed from the question itself (the LLM does not know today's
+      date and misreads "last year" as a calendar year).
+    - Grounding: a condition or drug is kept only if the question actually mentions it,
+      so details the LLM invented cannot narrow the SQL query.
+    """
+    q = question.lower()
+    route = intent.get("route")
+    if route == "latest_lab" and intent.get("lab") in LABS:
+        lab = intent["lab"]
+        return "sql:latest_lab", {"lab": lab, "codes": LABS[lab][0], "trend": bool(intent.get("trend"))}
+    if route == "count_visits":
+        visit_class = {"emergency": "EMER", "inpatient": "IMP"}.get(intent.get("visit_type"))
+        window_text = q
+        if parse_window(q, _ANY_DATE)[2] == "ever" and TIME_WORDS.search(q):
+            # The question has time words our parser does not know: use the LLM's numbers
+            months, year = int(intent.get("months_back") or 0), int(intent.get("year") or 0)
+            if year:
+                window_text = f"in {year}"
+            elif months and months % 12 == 0 and months > 12:
+                window_text = f"last {months // 12} years"
+            elif months:
+                window_text = f"last {months} months"
+        return "sql:count_visits", {"encounter_class": visit_class, "window_text": window_text}
+    if route == "medications":
+        condition = normalize_condition(q)  # grounded: the condition must be in the question
+        if condition is None:
+            raw = _clean(intent.get("condition"))
+            condition = raw if raw and raw in q else None  # unknown wording -> SQL falls back to RAG
+        drug = _clean(intent.get("drug"))
+        if drug and drug not in q:
+            drug = None
+        return "sql:medications", {"condition": condition, "drug": drug, "history": bool(intent.get("history"))}
+    return "rag", {}
+
+
+# ---------------------------------------------------------------- SQL answers
 class SqlAnswerer:
     def __init__(self, db_path=DB_PATH):
         self.con = duckdb.connect(db_path, read_only=True)
@@ -118,8 +264,8 @@ class SqlAnswerer:
             "evidence": [{"table": "observations", "row_id": r[0], "date": f"{r[5]:%Y-%m-%d}", "detail": r[2]} for r in evidence],
         }
 
-    def count_visits(self, patient_id, encounter_class, question):
-        start, end, label = parse_window(question.lower(), self.as_of)
+    def count_visits(self, patient_id, encounter_class, window_text):
+        start, end, label = parse_window(window_text.lower(), self.as_of)
         sql = "SELECT encounter_id, encounter_class, type_display, start_time FROM encounters WHERE patient_id = ?"
         params = [patient_id]
         if encounter_class:
@@ -139,6 +285,9 @@ class SqlAnswerer:
         }
 
     def medications(self, patient_id, condition, drug, history):
+        if condition and normalize_condition(condition) is None:
+            # Unknown condition wording: an empty SQL result would be a FALSE "None".
+            return {"status": "fallback", "answer": f"Condition '{condition}' not recognized", "evidence": []}
         sql = """SELECT med_request_id, display, status, authored_on, reason
                  FROM medications WHERE patient_id = ?"""
         params = [patient_id]
@@ -173,29 +322,33 @@ class SqlAnswerer:
         }
 
 
-def ask(patient_id, question, sql=None, retriever=None):
-    route, params = classify(question)
-    if route == "rag":
-        from answer import answer  # heavy models load only when needed
-        from retrieval import PatientRetriever
-
-        result = answer(retriever or PatientRetriever(), patient_id, question)
-        return {"route": route, **result}
+def ask(patient_id, question, sql=None, retriever=None, classifier="llm"):
+    route, params = classify_llm(question) if classifier == "llm" else classify(question)
     sql = sql or SqlAnswerer()
-    if route == "sql:latest_lab":
-        result = sql.latest_lab(patient_id, **params)
-    elif route == "sql:count_visits":
-        result = sql.count_visits(patient_id, params["encounter_class"], question)
-    else:
-        result = sql.medications(patient_id, **params)
-    return {"route": route, **result}
+    if route != "rag":
+        if route == "sql:latest_lab":
+            result = sql.latest_lab(patient_id, **params)
+        elif route == "sql:count_visits":
+            result = sql.count_visits(patient_id, **params)
+        else:
+            result = sql.medications(patient_id, **params)
+        if result["status"] != "fallback":
+            return {"route": route, **result}
+        route = "rag (fallback)"
+
+    from answer import answer  # heavy models load only when needed
+    from retrieval import PatientRetriever
+
+    result = answer(retriever or PatientRetriever(corpus="all"), patient_id, question, as_of=sql.as_of)
+    return {"route": route if route.startswith("rag") else "rag", **result}
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 3:
-        sys.exit('Usage: python router.py <patient_id> "your question"')
-    out = ask(sys.argv[1], sys.argv[2])
-    print(f"\nQuestion: {sys.argv[2]}\nRoute:    {out['route']}\nStatus:   {out['status']}\nAnswer:   {out['answer']}")
+    args = [a for a in sys.argv[1:] if a != "--regex"]
+    if len(args) < 2:
+        sys.exit('Usage: python router.py <patient_id> "your question" [--regex]')
+    out = ask(args[0], args[1], classifier="regex" if "--regex" in sys.argv else "llm")
+    print(f"\nQuestion: {args[1]}\nRoute:    {out['route']}\nStatus:   {out['status']}\nAnswer:   {out['answer']}")
     for e in out.get("evidence", []):
         print(f"  [{e['table']}] {e['date']}  {e['detail']}  ({e['row_id']})")
     for c in out.get("citations", []):

@@ -46,5 +46,59 @@ def test_time_windows():
     start, end, label = parse_window("er visits in the last year", as_of)
     assert (end - start).days == 365 and label == "in the last 12 months"
     start, _, label = parse_window("past 6 months", as_of)
-    assert (as_of - start).days == 180 and label == "in the last 6 months"
+    assert (as_of - start).days == 182 and label == "in the last 6 months"
+    start, _, _ = parse_window("in the last 12 months (as of 2026-12-10)", as_of)
+    assert (as_of - start).days == 365
     assert parse_window("ever", as_of)[2] == "ever"
+
+
+def test_normalize_condition():
+    from router import normalize_condition
+    assert normalize_condition("his blood pressure") == "hypertension"
+    assert normalize_condition("high cholesterol") == "hyperlipidemia"
+    assert normalize_condition("sugar") == "diabetes"
+    assert normalize_condition("CHF") == "heart failure"
+    assert normalize_condition("a broken toe") is None
+    assert normalize_condition(None) is None
+
+
+def test_intent_to_route():
+    from router import intent_to_route
+    base = {"lab": "none", "trend": False, "visit_type": "any", "months_back": 0, "year": 0,
+            "condition": "", "drug": "", "history": False}
+    assert intent_to_route({**base, "route": "latest_lab", "lab": "HbA1c"}, "latest a1c?")[1]["codes"] == ["4548-4"]
+    assert intent_to_route({**base, "route": "latest_lab", "lab": "none"}, "latest potassium?")[0] == "rag"
+    r, p = intent_to_route({**base, "route": "count_visits", "visit_type": "emergency", "year": 2023},
+                           "ER trips this past year")
+    assert r == "sql:count_visits" and p["encounter_class"] == "EMER"
+    assert "past year" in p["window_text"]  # dates come from the question, not the LLM's 2023
+    # no time words in the question -> the LLM's invented window is ignored
+    assert intent_to_route({**base, "route": "count_visits", "months_back": 12}, "How many ED visits?")[1][
+        "window_text"] == "how many ed visits?"
+    # time words our parser does not know -> the LLM's numbers are used
+    assert intent_to_route({**base, "route": "count_visits", "year": 2023}, "visits since 2023?")[1][
+        "window_text"] == "in 2023"
+    r, p = intent_to_route({**base, "route": "medications", "condition": "high blood pressure"},
+                           "Is he on anything for his blood pressure?")
+    assert p == {"condition": "hypertension", "drug": None, "history": False}
+    assert intent_to_route({**base, "route": "other"}, "Does he smoke?") == ("rag", {})
+
+
+def test_grounding_drops_invented_details():
+    from router import intent_to_route
+    base = {"route": "medications", "lab": "none", "trend": False, "visit_type": "any", "months_back": 0,
+            "year": 0, "history": False}
+    p = intent_to_route({**base, "condition": "diabetes", "drug": "insulin"}, "Is the patient on insulin?")[1]
+    assert p["condition"] is None and p["drug"] == "insulin"
+    p = intent_to_route({**base, "condition": "emphysema", "drug": "metformin"}, "Has she ever been on metformin?")[1]
+    assert p["condition"] is None
+    p = intent_to_route({**base, "condition": "hyperlipidemia", "drug": "none"}, "drugs for high cholesterol?")[1]
+    assert p["condition"] == "hyperlipidemia" and p["drug"] is None
+    p = intent_to_route({**base, "condition": "bad knees", "drug": ""}, "anything for her bad knees?")[1]
+    assert p["condition"] == "bad knees"  # unknown but grounded -> SQL will fall back to RAG
+
+
+def test_llm_unavailable_falls_back_to_regex(monkeypatch):
+    import router
+    monkeypatch.setattr(router, "OLLAMA_URL", "http://127.0.0.1:9/api/chat")  # nothing listens here
+    assert router.classify_llm("What was the latest HbA1c?", timeout=2)[0] == "sql:latest_lab"
