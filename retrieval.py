@@ -19,10 +19,12 @@ from functools import lru_cache
 import duckdb
 import numpy as np
 from rank_bm25 import BM25Okapi
-from sentence_transformers import SentenceTransformer
+from sentence_transformers import CrossEncoder, SentenceTransformer
 
 DB_PATH = "data/clinical.duckdb"
 RRF_K = 60  # standard constant from the RRF paper (Cormack et al., 2009)
+RERANKER_NAME = "cross-encoder/ms-marco-MiniLM-L-6-v2"  # small, widely used reranker
+MODES = ("hybrid", "bm25", "dense", "hybrid_rerank")
 TOKEN = re.compile(r"[a-z0-9]+")
 
 
@@ -51,6 +53,7 @@ class PatientRetriever:
             self.model_name = json.load(fh)["model"]
         self.model = SentenceTransformer(self.model_name)
 
+        self._reranker = None  # loaded on first use
         self.rows_by_patient = {}
         for i, c in enumerate(self.chunks):
             self.rows_by_patient.setdefault(c["patient_id"], []).append(i)
@@ -60,9 +63,19 @@ class PatientRetriever:
         rows = self.rows_by_patient[patient_id]
         return BM25Okapi([tokenize(self.chunks[i]["text"]) for i in rows])
 
-    def search(self, patient_id, query, k=5, candidates=50, mode="hybrid"):
-        """mode: "hybrid" (default), "bm25" or "dense" - the last two are for evaluation."""
-        if mode not in ("hybrid", "bm25", "dense"):
+    @property
+    def reranker(self):
+        if self._reranker is None:
+            self._reranker = CrossEncoder(RERANKER_NAME)
+        return self._reranker
+
+    def search(self, patient_id, query, k=5, candidates=50, mode="hybrid", rerank_top=20):
+        """mode: "hybrid" (default), "hybrid_rerank", or "bm25" / "dense" for evaluation.
+
+        hybrid_rerank: take the top `rerank_top` hybrid results, then let a
+        cross-encoder read each (question, chunk) pair together and reorder them.
+        """
+        if mode not in MODES:
             raise ValueError(f"Unknown mode: {mode}")
         if patient_id not in self.rows_by_patient:
             raise KeyError(f"Unknown patient_id: {patient_id}")
@@ -82,14 +95,20 @@ class PatientRetriever:
         dense_rank = rows[np.argsort(-dense_scores)[:candidates]]
 
         # 3) Reciprocal Rank Fusion: reward chunks ranked high by either method
-        rankings = {"hybrid": (bm25_rank, dense_rank), "bm25": (bm25_rank,), "dense": (dense_rank,)}[mode]
+        rankings = {"bm25": (bm25_rank,), "dense": (dense_rank,)}.get(mode, (bm25_rank, dense_rank))
         fused = {}
         for ranking in rankings:
             for position, row in enumerate(ranking):
                 fused[row] = fused.get(row, 0.0) + 1.0 / (RRF_K + position + 1)
-        top = sorted(fused, key=fused.get, reverse=True)[:k]
+        ranked = sorted(fused, key=fused.get, reverse=True)
 
-        results = [{**self.chunks[row], "score": round(fused[row], 4)} for row in top]
+        if mode == "hybrid_rerank":
+            pool = ranked[:rerank_top]
+            ce_scores = self.reranker.predict([(query, self.chunks[row]["text"]) for row in pool])
+            order = np.argsort(-np.asarray(ce_scores))[:k]
+            results = [{**self.chunks[pool[i]], "score": round(float(ce_scores[i]), 4)} for i in order]
+        else:
+            results = [{**self.chunks[row], "score": round(fused[row], 4)} for row in ranked[:k]]
         # Defense in depth: never return another patient's chunk
         assert all(r["patient_id"] == patient_id for r in results), "Cross-patient leak!"
         return results
