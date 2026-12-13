@@ -3,14 +3,18 @@ vs. gradient boosting, on an out-of-time, different-patient test set.
 
 Metrics (test set, with bootstrap 95% confidence intervals):
   AUROC, AUPRC, precision/recall when flagging the top 10% of members (care-management framing),
-  Brier score and expected calibration error for the probability models.
+  Brier score and expected calibration error (ECE) for the probability models.
+Calibration check: per-bin 95% intervals (is every bin's gap within sampling noise?) and an
+isotonic-recalibrated gradient boosting variant, kept only if it measurably helps.
 Also: calibration plot, permutation feature importance, subgroup performance (sex, age, race).
 
 Usage:
     python train_risk.py               # reads data/risk/*.parquet, writes data/risk/results.json + plots
+    python train_risk.py <data_dir>    # same, for another folder (e.g. data/risk10k)
 """
 import json
 import os
+import sys
 
 import matplotlib
 
@@ -19,6 +23,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.inspection import permutation_importance
@@ -27,7 +32,7 @@ from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_s
 from sklearn.pipeline import Pipeline, make_pipeline
 from sklearn.preprocessing import FunctionTransformer, StandardScaler
 
-DATA = "data/risk"
+DATA = sys.argv[1] if len(sys.argv) > 1 else "data/risk"
 SEED = 42
 TOP_FRACTION = 0.10
 N_BOOT = 1000
@@ -58,11 +63,20 @@ def gradient_boosting():  # handles missing lab values natively
                                           l2_regularization=1.0, random_state=SEED)
 
 
+def gradient_boosting_isotonic():
+    # Cross-fitted on TRAIN only: 5 folds, each fits the model on 4/5 and the isotonic map on the other 1/5.
+    # The test set is never used for calibration.
+    return CalibratedClassifierCV(gradient_boosting(), method="isotonic", cv=5)
+
+
+CALIBRATED = "GB + isotonic"
 scores = {"prior-cost baseline": test.prior_cost.to_numpy()}  # "last year's cost predicts next year's"
 models = {"logistic regression": logistic_regression(), "gradient boosting": gradient_boosting()}
 for name, model in models.items():
     model.fit(X_train, y_train)
     scores[name] = model.predict_proba(X_test)[:, 1]
+calibrated_model = gradient_boosting_isotonic().fit(X_train, y_train)
+scores[CALIBRATED] = calibrated_model.predict_proba(X_test)[:, 1]
 
 
 # ------------------------------------------------------------------ metrics
@@ -75,11 +89,21 @@ def top_k_metrics(y, s, fraction=TOP_FRACTION):
 
 def calibration(y, p, bins=10):
     """Expected calibration error over equal-count bins, plus the bins for plotting."""
-    order = np.argsort(p)
+    order = np.argsort(p, kind="stable")
     groups = np.array_split(order, bins)
     rows = [(p[g].mean(), y[g].mean(), len(g)) for g in groups if len(g)]
     ece = sum(n * abs(pred - obs) for pred, obs, n in rows) / len(y)
     return ece, rows
+
+
+def wilson(k, n, z=1.96):
+    """95% Wilson interval for an observed fraction k/n (stays inside [0, 1], works near 0)."""
+    p = k / n
+    centre = (p + z * z / (2 * n)) / (1 + z * z / n)
+    half = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
 
 
 def metrics(y, s, probabilistic):
@@ -101,7 +125,10 @@ def bootstrap_ci(y, s, probabilistic):
             continue
         for k, v in metrics(y[idx], s[idx], probabilistic).items():
             draws.setdefault(k, []).append(v)
-    return {k: (float(np.percentile(v, 2.5)), float(np.percentile(v, 97.5))) for k, v in draws.items()}
+    # No CI for ECE: resampling adds noise to every bin, so bootstrapped ECE is biased upward and its
+    # percentile CI can exclude the point estimate. Calibration uncertainty is shown per bin instead.
+    return {k: (float(np.percentile(v, 2.5)), float(np.percentile(v, 97.5))) if k != "ece" else None
+            for k, v in draws.items()}
 
 
 results = {"n_train": len(train), "n_test": len(test), "test_positive_rate": float(y_test.mean()),
@@ -113,7 +140,7 @@ print(header)
 for name, s in scores.items():
     prob = name != "prior-cost baseline"
     m, ci = metrics(y_test, s, prob), bootstrap_ci(y_test, s, prob)
-    results["models"][name] = {k: {"value": float(v), "ci95": ci[k]} for k, v in m.items()}
+    results["models"][name] = {k: {"value": float(v), "ci95": ci.get(k)} for k, v in m.items()}
     fmt = lambda key: f"{m[key]:.3f} [{ci[key][0]:.2f}-{ci[key][1]:.2f}]"
     print(f"{name:22s} {fmt('auroc'):>20s} {fmt('auprc'):>20s} {fmt('precision@top10%'):>20s} "
           f"{m['recall@top10%']:8.1%} {m.get('brier', float('nan')):7.3f} {m.get('ece', float('nan')):6.3f}")
@@ -142,22 +169,70 @@ for name in models:
         results["vs_baseline"][name][label] = {"difference": d, "ci95": [lo, hi], "verdict": verdict}
         print(f"  {name:22s} {label}: {d:+.3f} [{lo:+.3f}, {hi:+.3f}]  -> {verdict}")
 
-# ------------------------------------------------------------------ calibration plot
-os.makedirs(DATA, exist_ok=True)
-plt.figure(figsize=(5, 5))
-plt.plot([0, 1], [0, 1], "--", color="grey", label="perfect calibration")
-for name in models:
+# ------------------------------------------------------------------ calibration: is any gap bigger than noise?
+print("\nCalibration by bin (10 equal-size bins; 95% Wilson interval of the observed fraction):")
+results["calibration_bins"] = {}
+for name in ["logistic regression", "gradient boosting", CALIBRATED]:
     _, rows = calibration(y_test, scores[name])
-    plt.plot([r[0] for r in rows], [r[1] for r in rows], "o-", label=name)
-plt.xlabel("Predicted probability of high cost")
-plt.ylabel("Observed fraction high cost")
-plt.title("Calibration on the test set (10 equal-size bins)")
-plt.legend()
-plt.tight_layout()
-plt.savefig(f"{DATA}/calibration.png", dpi=150)
+    table, inside = [], 0
+    for pred, obs, n in rows:
+        lo, hi = wilson(round(obs * n), n)
+        ok = lo <= pred <= hi
+        inside += ok
+        table.append({"predicted": float(pred), "observed": float(obs), "n": int(n),
+                      "ci95": [float(lo), float(hi)], "predicted_inside_ci": bool(ok)})
+    results["calibration_bins"][name] = table
+    top = table[-1]
+    print(f"  {name:22s} {inside}/{len(table)} bins: prediction inside the observed 95% interval | "
+          f"highest-risk bin: predicted {top['predicted']:.1%}, observed {top['observed']:.1%} "
+          f"[{top['ci95'][0]:.1%}-{top['ci95'][1]:.1%}], n={top['n']}")
+
+# Does isotonic recalibration help? Same patients, paired bootstrap. Brier (lower is better) is a proper
+# score with no binning, so it is the calibration test here; ECE is shown above as a point value only.
+print(f"\n{CALIBRATED} minus gradient boosting (paired bootstrap, 95% CI):")
+results["isotonic_vs_gb"] = {}
+for label, metric, lower_is_better in [("Brier", brier_score_loss, True),
+                                       ("AUROC", roc_auc_score, False), ("AUPRC", average_precision_score, False)]:
+    d, lo, hi = paired_difference(y_test, scores[CALIBRATED], scores["gradient boosting"], metric)
+    better = hi < 0 if lower_is_better else lo > 0
+    worse = lo > 0 if lower_is_better else hi < 0
+    verdict = "better" if better else "worse" if worse else "no clear difference"
+    results["isotonic_vs_gb"][label] = {"difference": d, "ci95": [lo, hi], "verdict": verdict}
+    print(f"  {label:6s} {d:+.4f} [{lo:+.4f}, {hi:+.4f}]  -> {verdict}")
+iso = results["isotonic_vs_gb"]
+keep = iso["Brier"]["verdict"] == "better" and iso["AUROC"]["verdict"] != "worse" and \
+       iso["AUPRC"]["verdict"] != "worse"
+results["isotonic_decision"] = "keep isotonic" if keep else "keep uncalibrated gradient boosting"
+print(f"  Decision: {results['isotonic_decision']} (keep only if Brier measurably improves "
+      f"and ranking does not get worse)")
+
+# ------------------------------------------------------------------ calibration plot with error bars
+os.makedirs(DATA, exist_ok=True)
+fig, axes = plt.subplots(1, 2, figsize=(10, 5), sharey=True)
+panels = [("Logistic regression vs. gradient boosting", ["logistic regression", "gradient boosting"]),
+          ("Gradient boosting: before vs. after isotonic", ["gradient boosting", CALIBRATED])]
+colors = {"logistic regression": "tab:blue", "gradient boosting": "tab:orange", CALIBRATED: "tab:green"}
+for ax, (title, names) in zip(axes, panels):
+    ax.plot([0, 1], [0, 1], "--", color="grey", label="perfect calibration")
+    for name in names:
+        t = results["calibration_bins"][name]
+        x = np.array([r["predicted"] for r in t])
+        y = np.array([r["observed"] for r in t])
+        err = np.array([[r["observed"] - r["ci95"][0] for r in t], [r["ci95"][1] - r["observed"] for r in t]])
+        ece = results["models"][name]["ece"]["value"]
+        ax.errorbar(x, y, yerr=err, fmt="o-", capsize=3, color=colors[name], label=f"{name} (ECE {ece:.3f})")
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    ax.set_title(title, fontsize=10)
+    ax.set_xlabel("Predicted probability of high cost")
+    ax.legend(fontsize=8, loc="upper left")
+axes[0].set_ylabel("Observed fraction high cost (95% interval)")
+fig.suptitle("Calibration on the test set (10 equal-size bins)")
+fig.tight_layout()
+fig.savefig(f"{DATA}/calibration.png", dpi=150)
 
 # ------------------------------------------------------------------ what drives the best model
-best = max(models, key=lambda n: results["models"][n]["auprc"]["value"])
+best = max(models, key=lambda n: results["models"][n]["auprc"]["value"])  # ranking model; isotonic reported above
 imp = permutation_importance(models[best], X_test, y_test, scoring="average_precision",
                              n_repeats=10, random_state=SEED)
 vocab = pd.read_csv(f"{DATA}/condition_vocab.csv")["condition"].tolist()

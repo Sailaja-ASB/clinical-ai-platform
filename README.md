@@ -8,7 +8,7 @@ Two parts on the same synthetic health data:
    everything else.
 2. **Cost-risk model**: predicts which adults will be in the **top 10% of healthcare cost over the next
    12 months**, with a leakage-safe design, an honest baseline, confidence intervals, calibration and
-   a subgroup check, on a 10,000-patient cohort generated on Google Cloud.
+   a subgroup check, on a 10,000-patient cohort (generated on both a Google Cloud VM and a laptop).
 
 Every design decision below is backed by a measured experiment, including the ones that failed.
 
@@ -25,7 +25,7 @@ Every design decision below is backed by a measured experiment, including the on
 | Confident wrong answers on the same 45 questions | RAG over notes **0%** → + structured facts **35.6%** → + time-aware **11.1%** → SQL router **0%** |
 | Latency per question (MacBook Air, 8 GB) | RAG ~4–5 s vs. SQL router **0.07 s** |
 | Question routing on 3 independent held-out sets | 87.5% → 55.0% → 75.0% route accuracy, with unsafe answers reduced from 9 to 3 per 20 questions (details below) |
-| 12-month high-cost prediction, 1,535 unseen patients one year later | Gradient boosting **AUROC 0.902** [0.87–0.93], **AUPRC 0.650** [0.58–0.72] vs. prior-cost baseline 0.849 / 0.527; improvement significant (paired bootstrap), **calibration error 0.014** |
+| 12-month high-cost prediction, 1,542 unseen patients one year later | Gradient boosting **AUROC 0.902** [0.88–0.93], **AUPRC 0.665** [0.60–0.73] vs. prior-cost baseline 0.855 / 0.548; improvement significant (paired bootstrap) and reproduced on a second cohort; **calibration error 0.010** |
 | Privacy | **0** patient names left in 38,004 note chunks (automated check); **0** cross-patient leaks across all isolation tests |
 
 ## Architecture
@@ -146,8 +146,7 @@ latest version, which has **not yet been measured on a fresh held-out set**.
 **Question:** using only what is known about an adult today, will they be in the top 10% of
 healthcare cost over the next 12 months? (A common task for care-management outreach.)
 
-**Data:** 10,000 living + 1,525 deceased synthetic patients (Synthea CSV export, 2.9 GB), generated
-on a Google Cloud Compute Engine VM and then deleted.
+**Data:** 10,000 living + 1,496 deceased synthetic patients (Synthea CSV export, about 3 GB, seed 2026).
 
 **Leakage-safe design**
 - **Index date (T0):** features use only events **before** T0; the label uses only events in the
@@ -155,57 +154,81 @@ on a Google Cloud Compute Engine VM and then deleted.
   the features.
 - **Different patients and a later time:** train = 80% of patients indexed at 2024-12-13; test =
   the **other 20%** indexed one year later (2025-12-13). Split by a deterministic hash; overlap = 0.
-- **Threshold from train only:** high cost = above the train 90th percentile ($48,643).
+- **Threshold from train only:** high cost = above the train 90th percentile ($48,782).
 - **Cost** = encounter costs + medication costs prorated over each prescription's active days.
 - **Eligible:** alive, 18+, at least one encounter in the 2 years before T0.
 - **46 features:** prior encounter and medication cost, visits by type, active condition and
   medication counts, latest HbA1c / systolic BP / BMI (3 years), age, sex, 30 chronic-condition flags.
   Race and ethnicity are **never** features; they are used only for the subgroup check.
 
-**Results on 1,535 test patients (10.0% high-cost), 95% bootstrap CIs (1,000 draws)**
+**Results on 1,542 test patients (9.9% high-cost), 95% bootstrap CIs (1,000 draws)**
 
 | Model | AUROC | AUPRC | Precision@top 10% | Brier | Calibration error (ECE) |
 |---|---|---|---|---|---|
-| Prior-year cost only (baseline) | 0.849 [0.81–0.88] | 0.527 [0.45–0.61] | 0.578 [0.49–0.66] | – | – |
-| Logistic regression | 0.870 [0.84–0.90] | 0.567 [0.49–0.64] | 0.513 [0.44–0.60] | 0.063 | 0.016 |
-| **Gradient boosting** | **0.902** [0.87–0.93] | **0.650** [0.58–0.72] | 0.571 [0.46–0.66] | **0.055** | **0.014** |
+| Prior-year cost only (baseline) | 0.855 [0.82–0.89] | 0.548 [0.47–0.63] | 0.584 [0.50–0.66] | – | – |
+| Logistic regression | 0.873 [0.84–0.90] | 0.586 [0.51–0.66] | 0.532 [0.45–0.62] | 0.060 | 0.016 |
+| **Gradient boosting** | **0.902** [0.88–0.93] | **0.665** [0.60–0.73] | 0.584 [0.48–0.68] | **0.052** | **0.010** |
 
 **Is it better than the baseline?** Paired bootstrap of model minus baseline on the same patients:
 
 | Model | AUROC difference | AUPRC difference | Verdict |
 |---|---|---|---|
-| Logistic regression | +0.021 [−0.001, +0.043] | +0.040 [−0.015, +0.097] | no clear difference |
-| **Gradient boosting** | **+0.053** [+0.020, +0.086] | **+0.123** [+0.066, +0.180] | **better** |
+| Logistic regression | +0.017 [−0.003, +0.037] | +0.038 [−0.021, +0.089] | no clear difference |
+| **Gradient boosting** | **+0.047** [+0.013, +0.083] | **+0.118** [+0.057, +0.180] | **better** |
 
 **Honest reading**
 - Prior-year cost is a strong baseline, as in real claims data. Gradient boosting ranks patients
   clearly better **overall**, but **at the top-10% cutoff its precision equals the baseline**
-  (0.571 vs. 0.578). The gain is in the ranking below the very top, which matters if outreach
+  (0.584 vs. 0.584). The gain is in the ranking below the very top, which matters if outreach
   capacity is larger than 10%.
 - **Scale mattered:** on a first 2,284-patient cohort (305 test patients) no model was
   distinguishable from the baseline; the CIs were too wide. 5× more test patients made the
   difference measurable.
-- Top features (permutation importance, drop in AUPRC): prior cost (+0.395), prior medication cost
-  (+0.097), sex (+0.059), age (+0.057); everything else ≤ 0.012.
+- **Reproduced:** the same settings run on a Google Cloud VM produced a slightly different cohort
+  (11,525 patients; Synthea output varies by build and machine) and the same conclusion: gradient
+  boosting AUROC 0.902, AUPRC 0.650, significantly better than the baseline.
+- Top features (permutation importance, drop in AUPRC): prior cost (+0.411), prior medication cost
+  (+0.091), age (+0.058), sex (+0.058); everything else ≤ 0.022.
 
-![Calibration plot](docs/risk_calibration.png)
+**Calibration: does it need fixing?** For each of 10 equal-size bins (154 patients each), the
+plot shows the observed high-cost fraction with its 95% Wilson interval, and the script checks
+whether the predicted probability falls inside it. A cross-fitted isotonic recalibration (5 folds,
+**train set only**) was tested and kept only if Brier score measurably improved without hurting
+ranking.
+
+| Model | ECE | Bins with prediction inside the 95% interval | Highest-risk bin: predicted vs. observed |
+|---|---|---|---|
+| Logistic regression | 0.016 | 9/10 | 47.8% vs. 53.2% [45.4–61.0] |
+| **Gradient boosting** | **0.010** | 9/10 | 61.3% vs. 58.4% [50.5–65.9] |
+| Gradient boosting + isotonic | 0.009 | 10/10 | 58.4% vs. 59.1% [51.2–66.5] |
+
+Isotonic minus gradient boosting (paired bootstrap): Brier −0.0002 [−0.0019, +0.0016], AUROC
++0.001 [−0.004, +0.007], AUPRC +0.001 [−0.014, +0.016]: **no measurable difference, so the simpler
+uncalibrated model is kept.** With 95% intervals, about 1 bin in 20 falls outside by chance, so
+9/10 is consistent with good calibration. (On the 2,284-patient cohort, gradient boosting looked
+overconfident for low-risk patients; at 10,000 patients that pattern disappeared, so it was
+small-sample noise.) No confidence interval is reported for ECE itself: bootstrapping inflates ECE,
+and its percentile interval can even exclude the point estimate.
+
+![Calibration plot with 95% intervals](docs/risk_calibration.png)
 
 **Subgroup check** (gradient boosting; *flagged* = in the top 10% of scores overall)
 
 | Group | n | Actually high-cost | Flagged | AUROC |
 |---|---|---|---|---|
-| Female | 816 | 13.7% | 14.0% | 0.848 |
-| Male | 719 | 5.8% | 5.6% | 0.939 |
-| Age 18–44 | 672 | 11.5% | 12.8% | 0.861 |
-| Age 45–64 | 563 | 7.1% | 5.2% | 0.871 |
-| Age 65+ | 300 | 12.3% | 13.0% | 0.977 |
-| Asian | 95 | 4.2% | 7.4% | 0.937 |
-| Black | 149 | 9.4% | 7.4% | 0.902 |
-| White | 1,251 | 10.6% | 10.6% | 0.901 |
+| Female | 819 | 13.6% | 13.9% | 0.846 |
+| Male | 723 | 5.7% | 5.5% | 0.948 |
+| Age 18–44 | 672 | 11.3% | 12.2% | 0.862 |
+| Age 45–64 | 565 | 6.9% | 5.1% | 0.858 |
+| Age 65+ | 305 | 12.1% | 14.1% | 0.976 |
+| Asian | 94 | 4.3% | 6.4% | 0.967 |
+| Black | 148 | 8.8% | 6.8% | 0.905 |
+| White | 1,259 | 10.4% | 10.7% | 0.899 |
 
-Flag rates track actual high-cost rates for sex and the 65+ group. Black patients are **slightly
-under-flagged** (7.4% flagged vs. 9.4% high-cost) and ranking is weaker for women (AUROC 0.848);
-groups under ~150 patients are too small for firm conclusions. **Cost is not the same as health
+Flag rates track actual high-cost rates for sex. Black patients are **slightly under-flagged**
+(6.8% flagged vs. 8.8% high-cost), as are ages 45–64 (5.1% vs. 6.9%), and ranking is weaker for
+women (AUROC 0.846 vs. 0.948 for men). The Black gap appeared in both cohorts, which makes it
+worth investigating; groups under ~150 patients are still too small for firm conclusions. **Cost is not the same as health
 need**: a cost label can under-prioritize groups who receive less care for the same illness
 (Obermeyer et al., *Science* 2019), so a real deployment would also test a need-based label.
 
@@ -222,7 +245,8 @@ information in features, feature values, medication cost proration, deterministi
   intervals for the copilot yet (the risk model has them).
 - **Risk model**: Synthea costs follow its own price tables and disease rules, so real claims would
   be noisier (coding errors, gaps in coverage, billing quirks); one Synthea seed and one
-  state (Massachusetts); no hyperparameter search; cost label, not need.
+  state (Massachusetts); Synthea output is not bit-identical across machines; no hyperparameter
+  search; cost label, not need.
 - **Rule-based coverage checks will always have gaps**: each new held-out set found new phrasings.
   The interpretation echo is the safety net for what the rules miss.
 - **Scope**: SQL covers 11 labs/vitals, visit counts (all / emergency / inpatient) and medication
@@ -261,7 +285,8 @@ python router.py <patient_id> "Has the patient had a chest cold or lung infectio
 
 Evaluations: `build_eval_set.py` + `eval_retrieval.py`, `eval_router.py`, `eval_routing.py --llm --file eval/<set>.jsonl`.
 
-**Cost-risk model** (10,000 patients took about 20 minutes on a 4-vCPU Google Cloud VM; 2.9 GB CSV):
+**Cost-risk model** (10,000 patients took about 20 minutes on a 4-vCPU Google Cloud VM and about
+the same on a MacBook Air; about 3 GB of CSV):
 
 ```bash
 mkdir -p cohort && cd cohort
@@ -274,6 +299,7 @@ cd ..
 python -m pytest -q test_risk_dataset.py
 python build_risk_dataset.py cohort/output/csv data/risk   # leakage-safe train/test parquet files
 python train_risk.py                                       # metrics, CIs, calibration, subgroups
+# other folders: python build_risk_dataset.py <csv_dir> <out_dir>; python train_risk.py <out_dir>
 ```
 
 ## Project files
@@ -292,7 +318,7 @@ python train_risk.py                                       # metrics, CIs, calib
 | `eval_routing.py`, `eval/` | Routing evaluation on paraphrase and held-out question sets |
 | `app.py` | Streamlit demo UI |
 | `build_risk_dataset.py` | Leakage-safe cohort: index dates, patient split, prorated costs, features |
-| `train_risk.py` | Baseline vs. logistic regression vs. gradient boosting; CIs, calibration, subgroups |
+| `train_risk.py` | Baseline vs. logistic regression vs. gradient boosting (+ isotonic check); CIs, per-bin calibration intervals, subgroups |
 | `test_router.py`, `test_risk_dataset.py` | Unit tests |
 
 ## Next steps
