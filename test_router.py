@@ -102,3 +102,37 @@ def test_llm_unavailable_falls_back_to_regex(monkeypatch):
     import router
     monkeypatch.setattr(router, "OLLAMA_URL", "http://127.0.0.1:9/api/chat")  # nothing listens here
     assert router.classify_llm("What was the latest HbA1c?", timeout=2)[0] == "sql:latest_lab"
+
+
+BASE_INTENT = {"lab": "none", "trend": False, "visit_type": "any", "months_back": 0, "year": 0,
+               "condition": "", "drug": "", "history": False}
+
+
+@pytest.mark.parametrize("question, llm_route", [
+    ("Was the patient readmitted within 30 days of their last discharge?", "count_visits"),
+    ("What was the total cost of ER visits last year?", "count_visits"),
+    ("Which medications were discontinued in the past six months?", "medications"),
+    ("Which labs were flagged as abnormal?", "latest_lab"),
+    ("When was she first diagnosed with diabetes?", "other"),
+])
+def test_scope_guard_sends_uncomputable_questions_to_rag(question, llm_route):
+    from router import intent_to_route
+    assert intent_to_route({**BASE_INTENT, "route": llm_route, "lab": "HbA1c"}, question) == ("rag", {})
+    assert classify(question) == ("rag", {})
+
+
+def test_trend_comes_from_question_wording():
+    from router import intent_to_route
+    wrong_true = {**BASE_INTENT, "route": "latest_lab", "lab": "HbA1c", "trend": True}
+    q = "What is the most recent HbA1c result, and when was it recorded?"
+    assert intent_to_route(wrong_true, q)[1]["trend"] is False
+    wrong_false = {**BASE_INTENT, "route": "latest_lab", "lab": "blood pressure", "trend": False}
+    assert intent_to_route(wrong_false, "What were the last three blood pressure readings?")[1]["trend"] is True
+    assert classify("How has her A1c changed?")[1]["trend"] is True
+
+
+def test_filler_words_are_not_drugs():
+    from router import intent_to_route
+    intent = {**BASE_INTENT, "route": "medications", "condition": "diabetes", "drug": "any", "history": True}
+    p = intent_to_route(intent, "Summarize diabetes medication history, including any changes.")[1]
+    assert p["drug"] is None and p["condition"] == "diabetes"

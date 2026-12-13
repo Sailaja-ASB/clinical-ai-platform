@@ -54,6 +54,25 @@ VISIT_TYPES = {
     "IMP": r"inpatient|hospitali[sz]|admitted|admission|hospital stay",
 }
 
+# Questions our SQL routes CANNOT compute. Forcing them into the nearest route would
+# answer a different question (e.g. "readmitted within 30 days?" -> a count of admissions).
+OUT_OF_SCOPE = re.compile(
+    r"\bcosts?\b|\bpaid\b|\bpay(?:ment)?s?\b|\bcharges?\b|\bprice|\bbill(?:ed|ing)?\b|\bspend"
+    r"|readmi|discontinu|\bstopped\b|\bstop(?:s|ping)?\b|\bended\b"
+    r"|abnormal|\bflagged\b|out of range|\bhigh or low\b"
+    r"|\bdiagnos(?:ed|is|es)\b"
+)
+
+# Wants several values over time, not just the latest one
+TREND = re.compile(
+    r"\btrend|\bchang(?:e|ed|es|ing)\b|\bover time\b|\bhistory\b|\bgoing (?:up|down)\b|\bimprov|\bworse"
+    r"|\blast (?:\d+|two|three|four|five|few|several) (?:readings|results|values|measurements)\b|\breadings\b"
+)
+
+# Words an LLM or regex may extract as a "drug" that are not drug names
+NOT_A_DRUG = {"", "none", "null", "n/a", "na", "unknown", "any", "anything", "all", "some", "medication",
+              "medications", "meds", "drug", "drugs", "treatment", "treatments", "pills", "prescriptions"}
+
 # Everyday words -> the diagnosis term used in the medication "reason" field.
 # Built from the reason vocabulary in the data (SELECT DISTINCT reason FROM medications).
 CONDITION_TERMS = {
@@ -97,6 +116,8 @@ def parse_window(q, as_of):
 def classify(question):
     """Regex classifier: question -> (route, params). Instant and easy to unit-test."""
     q = question.lower()
+    if OUT_OF_SCOPE.search(q):
+        return "rag", {}
     if re.search(r"\bhow many\b|\bnumber of\b|\bcount\b", q) and re.search(
         r"visit|admission|admitted|hospital|\ber\b|emergency|encounter", q
     ):
@@ -106,7 +127,7 @@ def classify(question):
         cond = re.search(r"\bfor (?:his |her |their |the patient's )?([a-z][a-z \-]+?)\??$", q)
         drug = re.search(r"\b(?:prescribed|taken|take|takes|taking|on)\s+([a-z][a-z\-]+)\??$", q)
         drug_name = drug.group(1) if drug else None
-        if drug_name in {"medications", "medication", "meds", "anything", "any", "drugs"}:
+        if drug_name in NOT_A_DRUG:
             drug_name = None
         raw_condition = cond.group(1).strip() if cond else None
         return "sql:medications", {
@@ -116,8 +137,7 @@ def classify(question):
         }
     for lab, (codes, pattern) in LABS.items():
         if re.search(pattern, q):
-            trend = bool(re.search(r"\btrend\b|\bhistory\b|\bover time\b|\ball\b", q))
-            return "sql:latest_lab", {"lab": lab, "codes": codes, "trend": trend}
+            return "sql:latest_lab", {"lab": lab, "codes": codes, "trend": bool(TREND.search(q))}
     return "rag", {}
 
 
@@ -145,6 +165,8 @@ route:
 - "count_visits": asks HOW MANY / HOW OFTEN visits, ER/ED trips, admissions or hospital stays happened.
 - "medications": asks what the patient takes / is prescribed / is on / was given, for a condition or a named drug.
 - "other": anything else (symptoms, history, notes, summaries, social history, allergies, procedures, reasons, advice).
+  Also "other" when the question needs something these routes cannot compute: costs or payments, readmissions,
+  discontinued or stopped medications, abnormal or flagged results, when a diagnosis was made, new diagnoses.
 Fields (use these defaults when not mentioned: lab "none", trend false, visit_type "any", months_back 0, year 0, condition "", drug "", history false):
 - lab: which lab (only for latest_lab). trend: true if they want values over time / history / change.
 - visit_type: "emergency" (ER, ED, emergency room), "inpatient" (admitted, hospitalized, hospital stay), or "any".
@@ -196,12 +218,17 @@ def intent_to_route(intent, question):
       date and misreads "last year" as a calendar year).
     - Grounding: a condition or drug is kept only if the question actually mentions it,
       so details the LLM invented cannot narrow the SQL query.
+    - Scope guard: questions our SQL cannot compute (cost, readmission, ...) go to RAG.
+    - Trend (latest value vs. several values) is read from the question's wording.
     """
     q = question.lower()
     route = intent.get("route")
+    if OUT_OF_SCOPE.search(q):  # deterministic scope guard, whatever the LLM chose
+        return "rag", {}
     if route == "latest_lab" and intent.get("lab") in LABS:
         lab = intent["lab"]
-        return "sql:latest_lab", {"lab": lab, "codes": LABS[lab][0], "trend": bool(intent.get("trend"))}
+        # trend is decided from the question's wording, not the LLM's guess
+        return "sql:latest_lab", {"lab": lab, "codes": LABS[lab][0], "trend": bool(TREND.search(q))}
     if route == "count_visits":
         visit_class = {"emergency": "EMER", "inpatient": "IMP"}.get(intent.get("visit_type"))
         window_text = q
@@ -221,7 +248,7 @@ def intent_to_route(intent, question):
             raw = _clean(intent.get("condition"))
             condition = raw if raw and raw in q else None  # unknown wording -> SQL falls back to RAG
         drug = _clean(intent.get("drug"))
-        if drug and drug not in q:
+        if drug in NOT_A_DRUG or (drug and drug not in q):
             drug = None
         return "sql:medications", {"condition": condition, "drug": drug, "history": bool(intent.get("history"))}
     return "rag", {}
@@ -245,11 +272,15 @@ class SqlAnswerer:
         if not rows:
             return {"status": "not_documented", "answer": f"No {lab} results are recorded for this patient.", "evidence": []}
         if lab == "blood pressure":
-            latest_time = rows[0][5]
-            same = {r[1]: r for r in rows if r[5] == latest_time}
-            sys_r, dia_r = same.get("8480-6"), same.get("8462-4")
-            text = f"Latest blood pressure: {sys_r[3]:.0f}/{dia_r[3]:.0f} mmHg on {latest_time:%Y-%m-%d}."
-            evidence = [r for r in (sys_r, dia_r) if r]
+            # pair systolic + diastolic taken at the same time, newest first
+            readings = {}
+            for r in rows:
+                readings.setdefault(r[5], {})[r[1]] = r
+            pairs = [(t, v) for t, v in readings.items() if "8480-6" in v and "8462-4" in v][: 5 if trend else 1]
+            values = ", ".join(f"{v['8480-6'][3]:.0f}/{v['8462-4'][3]:.0f} mmHg ({t:%Y-%m-%d})" for t, v in pairs)
+            text = (f"Most recent blood pressure readings (newest first): {values}." if trend
+                    else f"Latest blood pressure: {values}.")
+            evidence = [r for _, v in pairs for r in (v["8480-6"], v["8462-4"])]
         elif trend:
             last = rows[:5]
             values = ", ".join(f"{r[3]:g} {r[4]} ({r[5]:%Y-%m-%d})" for r in last)

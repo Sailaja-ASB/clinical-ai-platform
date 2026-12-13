@@ -1,0 +1,24 @@
+{"question": "what is patient bp", "route": "sql:latest_lab", "params": {"lab": "blood pressure", "trend": false}}
+{"question": "what is patient sugar", "route": "sql:latest_lab", "params": {"lab": "glucose", "trend": false}}
+{"question": "what condition is patient in", "route": "rag", "params": {}}
+{"question": "is patient energetic or in critical situation", "route": "rag", "params": {}}
+{"question": "What chronic conditions does this patient currently have?", "route": "rag", "params": {}}
+{"question": "When was this patient first diagnosed with type 2 diabetes?", "route": "rag", "params": {}}
+{"question": "Does the patient have a documented history of cardiovascular disease?", "route": "rag", "params": {}}
+{"question": "Summarize the patient's significant medical history over the past five years.", "route": "rag", "params": {}}
+{"question": "What new diagnoses were recorded in the last 12 months?", "route": "rag", "params": {}}
+{"question": "What is the patient's most recent HbA1c result, and when was it recorded?", "route": "sql:latest_lab", "params": {"lab": "HbA1c", "trend": false}}
+{"question": "How has the patient's HbA1c changed over the last 12 months?", "route": "sql:latest_lab", "params": {"lab": "HbA1c", "trend": true}}
+{"question": "What were the patient's last three blood pressure readings?", "route": "sql:latest_lab", "params": {"lab": "blood pressure", "trend": true}}
+{"question": "What is the patient's most recent estimated glomerular filtration rate (eGFR)?", "route": "sql:latest_lab", "params": {"lab": "eGFR", "trend": false}}
+{"question": "Which laboratory results were flagged as abnormal during the last six months?", "route": "rag", "params": {}}
+{"question": "What medications are currently listed as active for this patient?", "route": "sql:medications", "params": {"condition": null, "drug": null, "history": false}}
+{"question": "Has the patient ever been prescribed metformin? If so, when?", "route": "sql:medications", "params": {"condition": null, "drug": "metformin", "history": true}}
+{"question": "Which medications were discontinued in the past six months?", "route": "rag", "params": {}}
+{"question": "Does the patient have any documented medication allergies or adverse reactions?", "route": "rag", "params": {}}
+{"question": "Summarize the patient's diabetes medication history, including any documented treatment changes.", "route": "sql:medications", "params": {"condition": "diabetes", "drug": null, "history": true}}
+{"question": "How many emergency department visits has the patient had in the last 12 months?", "route": "sql:count_visits", "params": {"encounter_class": "EMER", "window": "in the last 12 months"}}
+{"question": "What was the reason for the patient's most recent hospitalization?", "route": "rag", "params": {}}
+{"question": "Was the patient readmitted within 30 days of their last eligible hospital discharge?", "route": "rag", "params": {}}
+{"question": "What was the total documented cost of inpatient and emergency visits last year?", "route": "rag", "params": {}}
+{"question": "Summarize the patient's recent hospitalizations, associated diagnoses, procedures and documented follow-up care.", "route": "rag", "params": {}}
