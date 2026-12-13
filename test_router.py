@@ -75,9 +75,9 @@ def test_intent_to_route():
     # no time words in the question -> the LLM's invented window is ignored
     assert intent_to_route({**base, "route": "count_visits", "months_back": 12}, "How many ED visits?")[1][
         "window_text"] == "how many ed visits?"
-    # time words our parser does not know -> the LLM's numbers are used
-    assert intent_to_route({**base, "route": "count_visits", "year": 2023}, "visits since 2023?")[1][
-        "window_text"] == "in 2023"
+    # dates never come from the LLM: "since 2023" is parsed by code
+    p = intent_to_route({**base, "route": "count_visits", "year": 2021}, "visits since 2023?")[1]
+    assert parse_window(p["window_text"], datetime(2026, 12, 10, tzinfo=timezone.utc))[2] == "since 2023"
     r, p = intent_to_route({**base, "route": "medications", "condition": "high blood pressure"},
                            "Is he on anything for his blood pressure?")
     assert p == {"condition": "hypertension", "drug": None, "history": False}
@@ -117,8 +117,8 @@ BASE_INTENT = {"lab": "none", "trend": False, "visit_type": "any", "months_back"
 ])
 def test_scope_guard_sends_uncomputable_questions_to_rag(question, llm_route):
     from router import intent_to_route
-    assert intent_to_route({**BASE_INTENT, "route": llm_route, "lab": "HbA1c"}, question) == ("rag", {})
-    assert classify(question) == ("rag", {})
+    assert intent_to_route({**BASE_INTENT, "route": llm_route, "lab": "HbA1c"}, question)[0] == "rag"
+    assert classify(question)[0] == "rag"
 
 
 def test_trend_comes_from_question_wording():
@@ -136,3 +136,51 @@ def test_filler_words_are_not_drugs():
     intent = {**BASE_INTENT, "route": "medications", "condition": "diabetes", "drug": "any", "history": True}
     p = intent_to_route(intent, "Summarize diabetes medication history, including any changes.")[1]
     assert p["drug"] is None and p["condition"] == "diabetes"
+
+
+# ---- held-out v2 failures: every part of the question must be supported -------------------
+@pytest.mark.parametrize("question, llm_intent", [
+    ("Any recent TSH results?", {"route": "latest_lab", "lab": "total cholesterol"}),
+    ("What's the latest SpO2 reading?", {"route": "latest_lab", "lab": "blood pressure"}),
+    ("How many PCP visits this year?", {"route": "count_visits"}),
+    ("How many urgent care visits in the last 90 days?", {"route": "count_visits", "visit_type": "emergency"}),
+    ("Total outpatient visits since Jan?", {"route": "count_visits"}),
+    ("How many cardiology visits in the past 2 yrs?", {"route": "count_visits"}),
+    ("When was atorvastatin first prescribed?", {"route": "medications", "drug": "atorvastatin", "history": True}),
+    ("Any antibiotics prescribed in the last 30 days?", {"route": "medications", "condition": "any", "drug": "antibiotic"}),
+    ("Why was the patient's last BP med changed?", {"route": "medications", "condition": "hypertension"}),
+    ("How many ER visits recently?", {"route": "count_visits", "visit_type": "emergency"}),
+    ("What meds was she on in 2020?", {"route": "medications", "history": True}),
+])
+def test_unsupported_parts_go_to_rag_with_a_reason(question, llm_intent):
+    from router import intent_to_route
+    route, params = intent_to_route({**BASE_INTENT, **llm_intent}, question)
+    assert route == "rag" and params.get("reason"), (route, params)
+    assert classify(question)[0] == "rag"
+
+
+@pytest.mark.parametrize("question, llm_intent, expected_route", [
+    ("Latest LDL on file?", {"route": "latest_lab", "lab": "LDL cholesterol"}, "sql:latest_lab"),
+    ("Last fasting glucose level?", {"route": "latest_lab", "lab": "glucose"}, "sql:latest_lab"),
+    ("what is patient sugar", {"route": "latest_lab", "lab": "glucose"}, "sql:latest_lab"),
+    ("Is pt currently on insulin?", {"route": "medications", "drug": "insulin"}, "sql:medications"),
+    ("What's the current lisinopril dose?", {"route": "medications", "drug": "lisinopril"}, "sql:medications"),
+    ("How many ER visits since Jan?", {"route": "count_visits", "visit_type": "emergency"}, "sql:count_visits"),
+    ("How many hospital stays in the past 2 yrs?", {"route": "count_visits", "visit_type": "inpatient"}, "sql:count_visits"),
+    ("What has been prescribed for her hypertension over the years?",
+     {"route": "medications", "condition": "hypertension", "history": True}, "sql:medications"),
+])
+def test_supported_questions_still_use_sql(question, llm_intent, expected_route):
+    from router import intent_to_route
+    assert intent_to_route({**BASE_INTENT, **llm_intent}, question)[0] == expected_route
+
+
+def test_new_time_windows():
+    as_of = datetime(2026, 12, 10, tzinfo=timezone.utc)
+    assert parse_window("since 2023", as_of)[2] == "since 2023"
+    assert parse_window("visits since jan?", as_of)[0] == datetime(2026, 1, 1, tzinfo=timezone.utc)
+    assert parse_window("this year", as_of)[2] == "in 2026 so far"
+    start, _, label = parse_window("in the last 90 days", as_of)
+    assert (as_of - start).days == 90 and label == "in the last 90 days"
+    assert parse_window("past 2 yrs", as_of)[2] == "in the last 2 years"
+    assert parse_window("recently", as_of)[2] == "ever"

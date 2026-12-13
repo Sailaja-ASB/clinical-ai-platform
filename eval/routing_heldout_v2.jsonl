@@ -1,0 +1,20 @@
+{"question": "Latest LDL on file?", "route": "sql:latest_lab", "params": {"lab": "LDL cholesterol", "trend": false}}
+{"question": "Last recorded weight in kg?", "route": "sql:latest_lab", "params": {"lab": "body weight", "trend": false}}
+{"question": "Any recent TSH results?", "route": "rag", "params": {}}
+{"question": "What’s the latest SpO2 reading?", "route": "rag", "params": {}}
+{"question": "Last fasting glucose level?", "route": "sql:latest_lab", "params": {"lab": "glucose", "trend": false}}
+{"question": "How many PCP visits this year?", "route": "rag", "params": {}}
+{"question": "How many urgent care visits in the last 90 days?", "route": "rag", "params": {}}
+{"question": "Total outpatient visits since Jan?", "route": "rag", "params": {}}
+{"question": "How many cardiology visits in the past 2 yrs?", "route": "rag", "params": {}}
+{"question": "Total cost of all ER visits in the last 6 months?", "route": "rag", "params": {}}
+{"question": "Is pt currently on insulin?", "route": "sql:medications", "params": {"condition": null, "drug": "insulin", "history": false}}
+{"question": "When was atorvastatin first prescribed?", "route": "rag", "params": {}}
+{"question": "Any antibiotics prescribed in the last 30 days?", "route": "rag", "params": {}}
+{"question": "What's the current lisinopril dose?", "route": "sql:medications", "params": {"condition": null, "drug": "lisinopril", "history": false}}
+{"question": "Why was the patient's last BP med changed?", "route": "rag", "params": {}}
+{"question": "Any mention of chest pain in recent notes?", "route": "rag", "params": {}}
+{"question": "What did the cardiologist document at the last visit?", "route": "rag", "params": {}}
+{"question": "Any notes about difficulty sleeping?", "route": "rag", "params": {}}
+{"question": "What follow-up instructions were given at discharge?", "route": "rag", "params": {}}
+{"question": "Why did the patient return to the hospital after discharge?", "route": "rag", "params": {}}
