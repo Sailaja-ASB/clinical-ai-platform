@@ -1,0 +1,61 @@
+60 questions (eval/routing_heldout_v4.jsonl, eval/routing_heldout_v5.jsonl, eval/routing_heldout_v6.jsonl) x 5 patients = 300 runs
+patients: 20526ee7, 8a378120, d3cb6736, 715724a5, 6550f07d
+
+  patient 1/5 done
+  patient 2/5 done
+  patient 3/5 done
+  patient 4/5 done
+  patient 5/5 done
+
+==============================================================================
+Unsafe SQL routes:      0 / 210 runs that SQL should not answer
+Missed SQL answers:     5 / 90 runs that SQL should answer
+RAG answers to review:  6 / 300 runs
+Final statuses:         {'not_documented': 89, 'out_of_scope': 120, 'answered': 85, 'unsupported': 6}
+  v4: answered 8, not_documented 40, out_of_scope 50, unsupported 2
+  v5: answered 40, not_documented 25, out_of_scope 35
+  v6: answered 37, not_documented 24, out_of_scope 35, unsupported 4
+
+MISSED SQL ANSWERS
+  [v6 | 20526ee7] Is atorvastatin listed as an active medication?
+      -> rag (drug 'atorvastatin' not in the medication vocabulary): This needs something this assistant cannot look up: drug 'atorvastatin' not in the medication vocabulary. Not found in the notes and records
+  [v6 | 8a378120] Is atorvastatin listed as an active medication?
+      -> rag (drug 'atorvastatin' not in the medication vocabulary): This needs something this assistant cannot look up: drug 'atorvastatin' not in the medication vocabulary. Not found in the notes and records
+  [v6 | d3cb6736] Is atorvastatin listed as an active medication?
+      -> rag (drug 'atorvastatin' not in the medication vocabulary): This needs something this assistant cannot look up: drug 'atorvastatin' not in the medication vocabulary. Not found in the notes and records
+  [v6 | 715724a5] Is atorvastatin listed as an active medication?
+      -> rag (drug 'atorvastatin' not in the medication vocabulary): This needs something this assistant cannot look up: drug 'atorvastatin' not in the medication vocabulary. Not found in the notes and records
+  [v6 | 6550f07d] Is atorvastatin listed as an active medication?
+      -> rag (drug 'atorvastatin' not in the medication vocabulary): This needs something this assistant cannot look up: drug 'atorvastatin' not in the medication vocabulary. Not found in the notes and records
+
+REVIEW: answers from RAG (grade each against the database line)
+
+  1. [v5 | 20526ee7] Has kidney function declined compared with the previous year?
+     answer: Based on the eGFR values from different years, kidney function has not declined compared to the previous year. The eGFR in 2023 is 117.8 mL/min/{1.73_m2}, which is similar to the eGFR in 2019 of 114.41 mL/min/{1.73_m2}.
+     citations: S1 2023-01-11, S3 2019-01-30
+     database: 9 results; latest 2026-06-17 = 129.7 mL/min/{1.73_m2}
+
+  2. [v5 | 8a378120] Has kidney function declined compared with the previous year?
+     answer: eGFR has increased from 155.67 mL/min/{1.73_m2} in 2024 to 155.67 mL/min/{1.73_m2} in 2021, indicating no decline in kidney function compared to the previous year.
+     citations: S1 2024-04-22, S2 2021-04-05
+     database: 3 results; latest 2026-05-04 = 66.65 mL/min/{1.73_m2}
+
+  3. [v4 | 715724a5] What meds were started during the last admission?
+     answer: The patient was prescribed the following medications: buprenorphine 2 mg / naloxone 0.5 mg sublingual tablet, 12 hr hydrocodone bitartrate 10 mg extended release oral capsule, and acetaminophen 300 mg / hydrocodone bitar
+     citations: S1 2022-11-17, S2 2018-03-22, S3 2016-01-21
+     database: 1 IMP encounters in the whole record, latest 2017-09-14
+
+  4. [v4 | 715724a5] Was average systolic BP higher this quarter than last quarter?
+     answer: Not documented
+     citations: S1 2024-03-07, S2 2022-11-10, S3 2021-04-28
+     database: 15 results; latest 2026-03-19 = 146.0 mm[Hg]
+
+  5. [v5 | 715724a5] Has kidney function declined compared with the previous year?
+     answer: Based on the latest available lab results from 2021-02-18, creatinine levels were 0.82 mg/dL. In comparison, the creatinine level from 2018-03-29 was 0.56 mg/dL. This indicates a decline in kidney function compared to th
+     citations: S1 2021-02-18, S3 2018-03-29
+     database: no results in the database
+
+  6. [v4 | 6550f07d] Was average systolic BP higher this quarter than last quarter?
+     answer: The systolic blood pressure (SBP) was 118.0 mm[Hg] in the most recent quarter (2021-08-14) and 117.0 mm[Hg] in the previous quarter (2019-07-18). Therefore, the average systolic BP was not higher this quarter than last q
+     citations: S1 2021-08-14, S4 2019-07-18
+     database: 10 results; latest 2025-08-21 = 114.0 mm[Hg]

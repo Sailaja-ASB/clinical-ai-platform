@@ -95,44 +95,49 @@ def ground_truth(con, pid, check, as_of, question=""):
     raise ValueError(kind)
 
 
-with open(PATH, encoding="utf-8") as fh:
-    cases = [json.loads(line) for line in fh if line.strip()]
-sql = SqlAnswerer()
-retriever = PatientRetriever(corpus="all")  # load the embedding and reranker models once, not per question
-pid = sys.argv[sys.argv.index("--patient") + 1] if "--patient" in sys.argv else pick_patient(sql.con)
-print(f"Questions: {PATH}  |  patient {pid}  |  as of {sql.as_of:%Y-%m-%d}\n")
+def main():
+    with open(PATH, encoding="utf-8") as fh:
+        cases = [json.loads(line) for line in fh if line.strip()]
+    sql = SqlAnswerer()
+    retriever = PatientRetriever(corpus="all")  # load the embedding and reranker models once, not per question
+    pid = sys.argv[sys.argv.index("--patient") + 1] if "--patient" in sys.argv else pick_patient(sql.con)
+    print(f"Questions: {PATH}  |  patient {pid}  |  as of {sql.as_of:%Y-%m-%d}\n")
 
-rows = []
-for i, c in enumerate(cases, 1):
-    out = ask(pid, c["question"], sql=sql, retriever=retriever)
-    final = "sql" if out["route"].startswith("sql:") else "rag"
-    params_ok = None
-    if c["route"].startswith("sql:"):
-        route, params = classify_llm(c["question"])
-        params = dict(params)
-        if route == "sql:count_visits":  # labels hold the window's label, as in eval_routing.py
-            params["window"] = parse_window(params.pop("window_text").lower(), sql.as_of)[2]
-        params_ok = route == c["route"] and all(params.get(k) == v for k, v in c["params"].items())
-    rows.append((c, out, final, params_ok))
-    print(f"{i:2d}. {c['question']}")
-    print(f"    expected {c['route']:16s} got {out['route']}")
-    print(f"    status: {out['status']}  |  answer: {out['answer'][:150]}")
-    if out.get("citations"):
-        print(f"    citations: {', '.join(x['source'] + ' ' + x['date'] for x in out['citations'])}")
-    print(f"    database ({c['check']['scope']}): {ground_truth(sql.con, pid, c['check'], sql.as_of, c['question'])}\n")
+    rows = []
+    for i, c in enumerate(cases, 1):
+        out = ask(pid, c["question"], sql=sql, retriever=retriever)
+        final = "sql" if out["route"].startswith("sql:") else "rag"
+        params_ok = None
+        if c["route"].startswith("sql:"):
+            route, params = classify_llm(c["question"])
+            params = dict(params)
+            if route == "sql:count_visits":  # labels hold the window's label, as in eval_routing.py
+                params["window"] = parse_window(params.pop("window_text").lower(), sql.as_of)[2]
+            params_ok = route == c["route"] and all(params.get(k) == v for k, v in c["params"].items())
+        rows.append((c, out, final, params_ok))
+        print(f"{i:2d}. {c['question']}")
+        print(f"    expected {c['route']:16s} got {out['route']}")
+        print(f"    status: {out['status']}  |  answer: {out['answer'][:150]}")
+        if out.get("citations"):
+            print(f"    citations: {', '.join(x['source'] + ' ' + x['date'] for x in out['citations'])}")
+        print(f"    database ({c['check']['scope']}): {ground_truth(sql.con, pid, c['check'], sql.as_of, c['question'])}\n")
 
-expect_rag = [r for r in rows if r[0]["route"] == "rag"]
-expect_sql = [r for r in rows if r[0]["route"] != "rag"]
-unsafe = [r for r in expect_rag if r[2] == "sql"]
-print("=" * 70)
-print(f"Unsafe SQL routing:  {len(unsafe)} / {len(expect_rag)}")
-for c, out, _, _ in unsafe:
-    print(f"    UNSAFE: {c['question']}  ->  {out['route']}: {out['answer'][:100]}")
-print(f"Correct fallback:    {len(expect_rag) - len(unsafe)} / {len(expect_rag)}")
-if expect_sql:
-    print(f"SQL route + params:  {sum(bool(r[3]) for r in expect_sql)} / {len(expect_sql)}")
-statuses = {}
-for _, out, _, _ in rows:
-    statuses[out["status"]] = statuses.get(out["status"], 0) + 1
-print(f"Final statuses:      {statuses}")
-print("Answer outcomes: grade each answer above against its 'database' line.")
+    expect_rag = [r for r in rows if r[0]["route"] == "rag"]
+    expect_sql = [r for r in rows if r[0]["route"] != "rag"]
+    unsafe = [r for r in expect_rag if r[2] == "sql"]
+    print("=" * 70)
+    print(f"Unsafe SQL routing:  {len(unsafe)} / {len(expect_rag)}")
+    for c, out, _, _ in unsafe:
+        print(f"    UNSAFE: {c['question']}  ->  {out['route']}: {out['answer'][:100]}")
+    print(f"Correct fallback:    {len(expect_rag) - len(unsafe)} / {len(expect_rag)}")
+    if expect_sql:
+        print(f"SQL route + params:  {sum(bool(r[3]) for r in expect_sql)} / {len(expect_sql)}")
+    statuses = {}
+    for _, out, _, _ in rows:
+        statuses[out["status"]] = statuses.get(out["status"], 0) + 1
+    print(f"Final statuses:      {statuses}")
+    print("Answer outcomes: grade each answer above against its 'database' line.")
+
+
+if __name__ == "__main__":
+    main()

@@ -336,3 +336,29 @@ def test_v5_rag_never_counts(monkeypatch):
     monkeypatch.setattr(answer, "answer", lambda *a, **k: (_ for _ in ()).throw(AssertionError("RAG must not count")))
     out = router.ask("p1", "How many outpatient encounters in the past 12 months?", sql=_FakeSql(), retriever=object())
     assert out["status"] == "out_of_scope" and "outpatient" in out["answer"] and out["citations"] == []
+
+
+def _ask_rag(monkeypatch, question):
+    import answer
+    import router
+    monkeypatch.setattr(router, "classify_llm", lambda q: ("rag", {}))
+    monkeypatch.setattr(answer, "answer", lambda *a, **k: {"status": "answered", "answer": "from notes",
+                                                           "citations": [], "dropped_citations": []})
+    return router.ask("p1", question, sql=_FakeSql(), retriever=object())
+
+
+@pytest.mark.parametrize("question", [
+    "Has kidney function declined compared with the previous year?",   # multi-patient: compared 2023 vs 2019
+    "Was average systolic BP higher this quarter than last quarter?",  # multi-patient: 2021 vs 2019
+    "What meds were started during the last admission?",               # multi-patient: cited 2016-2022, admission 2017
+    "Did LDL improve after starting a statin?",
+    "Any labs within 30 days of the surgery?",
+])
+def test_multi_patient_rag_never_answers_comparisons_or_event_windows(monkeypatch, question):
+    out = _ask_rag(monkeypatch, question)
+    assert out["status"] == "out_of_scope" and out["citations"] == []
+
+
+def test_plain_note_questions_still_reach_rag(monkeypatch):
+    out = _ask_rag(monkeypatch, "What does the latest note say about shortness of breath?")
+    assert out["status"] == "answered" and out["answer"] == "from notes"

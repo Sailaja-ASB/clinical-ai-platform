@@ -543,9 +543,18 @@ def ask(patient_id, question, sql=None, retriever=None, classifier="llm"):
         params = {"reason": result["answer"][0].lower() + result["answer"][1:]}  # e.g. drug not in vocabulary
         route = "rag"
 
-    from answer import COUNT_Q, answer  # heavy models load only when needed
+    from answer import COUNT_Q, OVER_TIME, answer  # heavy models load only when needed
     from retrieval import PatientRetriever
 
+    q = question.lower()
+    if (m := OVER_TIME.search(q)) or (m := RELATIVE_TIME.search(q)):
+        # Multi-patient run (5 patients x 60 held-out questions): all 5 wrong answers were RAG comparisons over
+        # time or "during <event>" answers built from the wrong periods (e.g. "vs last year" from 2019 and 2023)
+        label = f"rag ({params['reason']})" if params.get("reason") else "rag"
+        return {"route": label, "interpretation": describe("rag", params, sql.as_of), "status": "out_of_scope",
+                "answer": f"Comparisons over time and questions about a period around an event ('{m.group(0).strip()}') "
+                          f"are not answered from notes: the right time periods cannot be checked.",
+                "citations": [], "dropped_citations": []}
     if COUNT_Q.search(question.lower()):
         # RAG can only count what it retrieves (at most 10 chunks): held-out v5 answered 5 when the record had 15
         label = f"rag ({params['reason']})" if params.get("reason") else "rag"

@@ -92,7 +92,8 @@ WITHHELD = "An answer was generated but it is not backed by the cited sources, s
 NO_WINDOW = "The time window in this question was not understood, so no count is given."
 
 NO_INFO = re.compile(r"\bno (?:information|record|data|mention|evidence)\b|\bnot (?:mentioned|documented|found|provided"
-                     r"|available|recorded|stated)\b|\bdo(?:es)? not (?:contain|mention|show|include)\b|not_documented")
+                     r"|available|recorded|stated)\b|\bdo(?:es)? not (?:contain|mention|show|include)\b|not_documented",
+                     re.IGNORECASE)  # multi-patient run: "Not documented" slipped through as "answered"
 COUNT_Q = re.compile(r"\bhow many\b|\bnumber of\b|\bhow often\b|\bhow frequently\b|\bcount (?:of|the)\b")
 # "why was the insulin dose increased?" assumes an increase happened
 CHANGE_PREMISE = re.compile(r"\bwhy\b.*?\b(increas|decreas|rais|lower|reduc|start|stopp?|discontinu|refer|chang|switch"

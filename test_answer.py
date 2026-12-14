@@ -113,3 +113,11 @@ def test_v5_comparison_from_a_single_date_is_withheld():
     two_dates = [chunk("eGFR 45.9 mL/min", "2025-11-02", "a"), chunk("eGFR 40.9 mL/min", "2026-09-03", "b")]
     raw2 = {"status": "answered", "answer": "eGFR went from 45.9 to 40.9 [S1][S2].", "citations": ["S1", "S2"]}
     assert validate(raw2, two_dates, "Has kidney function declined compared with the previous year?")["status"] == "answered"
+
+
+def test_multi_patient_capitalized_no_information_is_an_abstention():
+    # multi-patient run: "Not documented" (capital N) was shown with status "answered"
+    src = [chunk("BP 118/76", "2021-08-14", "a"), chunk("BP 117/75", "2019-07-18", "b")]
+    raw = {"status": "answered", "answer": "Not documented", "citations": ["S1", "S2"]}
+    out = validate(raw, src, "Was average systolic BP higher this quarter than last quarter?")
+    assert out["status"] == "not_documented" and out["answer"] == NOT_FOUND

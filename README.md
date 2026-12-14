@@ -264,6 +264,30 @@ Honest limits: one patient and 20 questions per set, so this is encouraging rath
 system is now **conservative**: none of the 11 harder questions was answered from notes (all
 abstained), so the next measure to watch is **missed answers**, not only wrong ones.
 
+### Across patients: 60 held-out questions x 5 new patients (`eval_multi.py`)
+
+All v4-v6 questions on five patients not used before (300 runs, code as of the v6 commit). SQL answers
+are not re-graded (they come from the same tables as the ground truth); every answer that came from
+RAG was graded by hand against the database.
+
+| Metric | Result |
+|---|---|
+| Unsafe SQL routes | **0 / 210** runs that SQL should not answer |
+| Missed SQL answers | 5 / 90 (all the known atorvastatin safe miss, once per patient) |
+| Answers from RAG | 6 / 300: **5 wrong**, 1 abstention mislabeled as "answered" |
+
+**All five wrong answers were the same type**: comparisons over time or questions about a period around
+an event, answered from the wrong periods. "Kidney function vs. the previous year" compared 2023
+with 2019 (latest result: 2026); "systolic BP this quarter vs. last quarter" compared 2021 with 2019;
+"meds started during the last admission" cited prescriptions from 2016-2022 for a 2017 admission.
+The two-date rule only checked that the cited dates *differed*, not that they were the *right* periods.
+This never appeared on the single evaluation patient: testing across patients found it.
+
+**Fixes:** RAG no longer answers comparisons over time or questions about a period around an event
+(same policy as counts: the right periods cannot be checked from retrieved notes); the
+"no information" check now ignores capitalization (the mislabeled case said "Not documented").
+Both reproduced as unit tests and mutation-tested; routing on all seven question sets is unchanged.
+
 ### Cost-risk model: 12-month high-cost prediction (`build_risk_dataset.py`, `train_risk.py`)
 
 **Question:** using only what is known about an adult today, will they be in the top 10% of
@@ -492,11 +516,11 @@ Each gap reads like *"Diabetes: HbA1c test overdue: last HbA1c: <date> (<value>%
   exposed a missing test, now added.
 
 ### Tests
-`python -m pytest -q test_router.py test_risk_dataset.py test_care_gaps.py test_answer.py`: **111 unit tests**: 82 for the router
+`python -m pytest -q test_router.py test_risk_dataset.py test_care_gaps.py test_answer.py`: **118 unit tests**: 88 for the router
 (including every failure found in the held-out sets) and 8 for the risk dataset (no future
 information in features, outcome columns never used as features, pregnancy features, feature
 groups for ablations, feature values, health-need outcomes, medication cost proration,
-deterministic patient split), 9 for care gaps and 12 for answer validation (citations, claim and
+deterministic patient split), 9 for care gaps and 13 for answer validation (citations, claim and
 premise checks, comparisons from two dates, honest abstention wording, no counting without an
 understood window). The leak guards and care-gap rules were
 mutation-tested: breaking them on purpose makes the tests fail.
@@ -592,6 +616,7 @@ python ablation_risk.py data/risk preg_                    # does a feature grou
 | `eval_router.py` | RAG vs. SQL experiment |
 | `eval_routing.py`, `eval/` | Routing evaluation on paraphrase and held-out question sets |
 | `eval_safety.py` | End-to-end safety evaluation: final answers vs. database ground truth |
+| `eval_multi.py` | Held-out sets across several patients, with a hand-review list of every RAG answer |
 | `app.py` | Streamlit demo UI (with care-gap panel) |
 | `care_gaps.py` | Six guideline-based care-gap rules with evidence |
 | `build_risk_dataset.py` | Leakage-safe cohort: index dates, patient split, prorated costs, features, cost and health-need outcomes |
@@ -603,8 +628,9 @@ python ablation_risk.py data/risk preg_                    # does a feature grou
 | `test_router.py`, `test_risk_dataset.py`, `test_care_gaps.py`, `test_answer.py` | Unit tests |
 
 ## Next steps
-- Run the held-out sets across several patients, and track missed answers (over-abstention) next to
-  wrong answers; answer "not on the list" for real drug names absent from the database (v6 safe miss)
+- Rerun the multi-patient check on the v7 code, then a fresh held-out set; track missed answers
+  (over-abstention) next to wrong answers; answer "not on the list" for real drug names absent from the
+  database (v6 safe miss)
 - Rerun the RAG-vs-SQL experiment, since the claim check may change RAG accuracy
 - Risk model: run the fairness test on real claims or EHR data
 - Prior-authorization assistant over public coverage policies, with a human reviewer in the loop
