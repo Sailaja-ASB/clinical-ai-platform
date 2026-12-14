@@ -15,6 +15,9 @@ Every design decision below is backed by a measured experiment, including the on
 
 > All data is **synthetic** (generated with [Synthea](https://github.com/synthetichealth/synthea)).
 > No real patient data is used anywhere in this project.
+> This is an independent personal project, built on my own time and equipment from public sources
+> only (Synthea and published clinical guidelines). It is not affiliated with, and uses no data, code,
+> schemas or systems from, any employer or client.
 
 ## Key results
 
