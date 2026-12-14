@@ -5,6 +5,9 @@ Design
 - Train cohort: 80% of patients (deterministic hash split), indexed one year before the test cohort.
 - Test cohort: the OTHER 20% of patients, indexed at the latest year. Different people AND a later time.
 - Eligible at T0: alive, age >= 18, at least one encounter in the 2 years before T0.
+- Pregnancy features (preg_*): pregnant at T0, number of earlier pregnancies (adopted after an ablation,
+  see ablation_risk.py). Synthea records pregnancy as a "(finding)", not a "(disorder)", so it is read
+  separately from the condition table.
 - Health-need outcomes (for the fairness analysis, never features): chronic conditions still active
   at the end of the outcome year, and emergency + inpatient visits during it.
 - Cost = encounter claim costs + medication costs spread evenly over each prescription's active days.
@@ -56,6 +59,10 @@ def connect(csv_dir):
                    SELECT PATIENT AS patient_id, CAST(START AS DATE) AS start_date,
                           TRY_CAST(NULLIF(STOP, '') AS DATE) AS stop_date, DESCRIPTION AS description
                    FROM conditions_raw WHERE DESCRIPTION LIKE '%(disorder)%'""")
+    con.execute("""CREATE VIEW pregnancies AS
+                   SELECT PATIENT AS patient_id, CAST(START AS DATE) AS start_date,
+                          TRY_CAST(NULLIF(STOP, '') AS DATE) AS stop_date
+                   FROM conditions_raw WHERE DESCRIPTION = 'Normal pregnancy (finding)'""")
     con.execute("""CREATE VIEW observations AS
                    SELECT PATIENT AS patient_id, CAST(DATE AS TIMESTAMPTZ) AS obs_time, CODE AS code,
                           TRY_CAST(VALUE AS DOUBLE) AS value
@@ -126,6 +133,13 @@ def build(con, t0, split, end_of_data, condition_vocab=None):
         SELECT patient_id, COUNT(*) AS n_active_meds FROM medications
         WHERE start_time < ? AND (stop_time IS NULL OR stop_time >= ?) GROUP BY 1
     """, [t0, t0]).df()
+    pregnancy = con.execute("""
+        SELECT patient_id,
+               MAX(CASE WHEN stop_date IS NULL OR stop_date >= CAST(? AS DATE) THEN 1 ELSE 0 END) AS preg_at_index,
+               COUNT(*) AS preg_prior_count
+        FROM pregnancies WHERE start_date < CAST(? AS DATE)   -- only pregnancies that began before t0
+        GROUP BY 1
+    """, [t0, t0]).df()
     labs = []
     for name, code in LABS.items():
         lab = con.execute("""
@@ -152,9 +166,10 @@ def build(con, t0, split, end_of_data, condition_vocab=None):
     """, [t0, t1]).df()
 
     df = people
-    for part in [prior, visits, n_conditions, meds, *labs, future[["patient_id", "future_cost"]], need, acute]:
+    for part in [prior, visits, n_conditions, meds, pregnancy, *labs, future[["patient_id", "future_cost"]], need, acute]:
         df = df.merge(part, on="patient_id", how="left")
     count_cols = ["prior_enc_cost", "prior_med_cost", "n_active_conditions", "n_active_meds", "future_cost",
+                  "preg_at_index", "preg_prior_count",
                   "future_chronic_conditions", "future_acute_visits"]
     count_cols += [f"visits_{c}" for c in VISIT_CLASSES]
     df[count_cols] = df[count_cols].fillna(0)
@@ -199,4 +214,4 @@ if __name__ == "__main__":
         print(f"  {name:5s} {len(df):5d} patients | high-cost {df.high_cost.mean():5.1%} | "
               f"median prior cost ${df.prior_cost.median():,.0f} | median next-year cost ${df.future_cost.median():,.0f}")
     print("  patient overlap between train and test: 0")
-    print(f"Features: {len(feature_columns(train))}")
+    print(f"Features: {len(feature_columns(train))} (including {sum(c.startswith('preg_') for c in feature_columns(train))} pregnancy features)")

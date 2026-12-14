@@ -95,7 +95,9 @@ def wilson(k, n, z=1.96):
     p = k / n
     centre = (p + z * z / (2 * n)) / (1 + z * z / n)
     half = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
-    return max(0.0, centre - half), min(1.0, centre + half)
+    lo = 0.0 if k == 0 else max(0.0, centre - half)   # exact edges: floating-point rounding must not
+    hi = 1.0 if k == n else min(1.0, centre + half)   # put the interval just above 0 or below 1
+    return lo, hi
 
 
 
@@ -213,6 +215,7 @@ for ax, (title, names) in zip(axes, panels):
         x = np.array([r["predicted"] for r in t])
         y = np.array([r["observed"] for r in t])
         err = np.array([[r["observed"] - r["ci95"][0] for r in t], [r["ci95"][1] - r["observed"] for r in t]])
+        err = np.clip(err, 0, None)  # bar lengths cannot be negative
         ece = results["models"][name]["ece"]["value"]
         ax.errorbar(x, y, yerr=err, fmt="o-", capsize=3, color=colors[name], label=f"{name} (ECE {ece:.3f})")
     ax.set_xlim(0, 1)

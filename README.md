@@ -26,7 +26,8 @@ Every design decision below is backed by a measured experiment, including the on
 | Confident wrong answers on the same 45 questions | RAG over notes **0%** → + structured facts **35.6%** → + time-aware **11.1%** → SQL router **0%** |
 | Latency per question (MacBook Air, 8 GB) | RAG ~4–5 s vs. SQL router **0.07 s** |
 | Question routing on 3 independent held-out sets | 87.5% → 55.0% → 75.0% route accuracy, with unsafe answers reduced from 9 to 3 per 20 questions (details below) |
-| 12-month high-cost prediction, 1,542 unseen patients one year later | Gradient boosting **AUROC 0.902** [0.88–0.93], **AUPRC 0.665** [0.60–0.73] vs. prior-cost baseline 0.855 / 0.548; improvement significant (paired bootstrap) and reproduced on a second cohort; **calibration error 0.010** |
+| 12-month high-cost prediction, 1,542 unseen patients one year later | Gradient boosting **AUROC 0.908** [0.88–0.93], **AUPRC 0.692** [0.63–0.76] vs. prior-cost baseline 0.855 / 0.548; improvement significant (paired bootstrap); **all 10 calibration bins within their 95% intervals** |
+| Explainability → better model | SHAP showed sex standing in for pregnancy; a pregnancy feature raised AUPRC by **+0.027 [+0.008, +0.046]** in a paired ablation |
 | Privacy | **0** patient names left in 38,004 note chunks (automated check); **0** cross-patient leaks across all isolation tests |
 
 ## Architecture
@@ -151,45 +152,49 @@ healthcare cost over the next 12 months? (A common task for care-management outr
 
 **Leakage-safe design**
 - **Index date (T0):** features use only events **before** T0; the label uses only events in the
-  12 months **after** T0. A unit test checks that adding future events changes the label but never
-  the features.
+  12 months **after** T0. Unit tests check that adding future events changes the outcomes but never
+  the features, and that no outcome column can become a feature.
 - **Different patients and a later time:** train = 80% of patients indexed at 2024-12-13; test =
   the **other 20%** indexed one year later (2025-12-13). Split by a deterministic hash; overlap = 0.
 - **Threshold from train only:** high cost = above the train 90th percentile ($48,782).
 - **Cost** = encounter costs + medication costs prorated over each prescription's active days.
 - **Eligible:** alive, 18+, at least one encounter in the 2 years before T0.
-- **46 features:** prior encounter and medication cost, visits by type, active condition and
-  medication counts, latest HbA1c / systolic BP / BMI (3 years), age, sex, 30 chronic-condition flags.
-  Race and ethnicity are **never** features; they are used only for the subgroup check.
+- **48 features:** prior encounter and medication cost, visits by type, active condition and
+  medication counts, latest HbA1c / systolic BP / BMI (3 years), age, sex, 30 chronic-condition flags,
+  and **pregnant at the index date + number of earlier pregnancies** (added after the SHAP analysis
+  below and kept because an ablation showed they help). Race and ethnicity are **never** features;
+  they are used only for the subgroup and fairness checks.
 
 **Results on 1,542 test patients (9.9% high-cost), 95% bootstrap CIs (1,000 draws)**
 
 | Model | AUROC | AUPRC | Precision@top 10% | Brier | Calibration error (ECE) |
 |---|---|---|---|---|---|
 | Prior-year cost only (baseline) | 0.855 [0.82–0.89] | 0.548 [0.47–0.63] | 0.584 [0.50–0.66] | – | – |
-| Logistic regression | 0.873 [0.84–0.90] | 0.586 [0.51–0.66] | 0.532 [0.45–0.62] | 0.060 | 0.016 |
-| **Gradient boosting** | **0.902** [0.88–0.93] | **0.665** [0.60–0.73] | 0.584 [0.48–0.68] | **0.052** | **0.010** |
+| Logistic regression | 0.882 [0.85–0.91] | 0.628 [0.55–0.70] | 0.578 [0.49–0.67] | 0.056 | 0.012 |
+| **Gradient boosting** | **0.908** [0.88–0.93] | **0.692** [0.63–0.76] | 0.604 [0.51–0.71] | **0.050** | 0.013 |
 
 **Is it better than the baseline?** Paired bootstrap of model minus baseline on the same patients:
 
 | Model | AUROC difference | AUPRC difference | Verdict |
 |---|---|---|---|
-| Logistic regression | +0.017 [−0.003, +0.037] | +0.038 [−0.021, +0.089] | no clear difference |
-| **Gradient boosting** | **+0.047** [+0.013, +0.083] | **+0.118** [+0.057, +0.180] | **better** |
+| Logistic regression | +0.027 [+0.006, +0.048] | +0.080 [+0.011, +0.145] | better |
+| **Gradient boosting** | **+0.052** [+0.018, +0.089] | **+0.144** [+0.083, +0.208] | **better** |
 
 **Honest reading**
 - Prior-year cost is a strong baseline, as in real claims data. Gradient boosting ranks patients
-  clearly better **overall**, but **at the top-10% cutoff its precision equals the baseline**
-  (0.584 vs. 0.584). The gain is in the ranking below the very top, which matters if outreach
-  capacity is larger than 10%.
+  clearly better **overall**, but **at the top-10% cutoff its precision is close to the baseline**
+  (0.604 vs. 0.584, overlapping intervals). The gain is mostly in the ranking below the very top,
+  which matters if outreach capacity is larger than 10%.
 - **Scale mattered:** on a first 2,284-patient cohort (305 test patients) no model was
   distinguishable from the baseline; the CIs were too wide. 5× more test patients made the
   difference measurable.
-- **Reproduced:** the same settings run on a Google Cloud VM produced a slightly different cohort
-  (11,525 patients; Synthea output varies by build and machine) and the same conclusion: gradient
-  boosting AUROC 0.902, AUPRC 0.650, significantly better than the baseline.
-- Top features (permutation importance, drop in AUPRC): prior cost (+0.411), prior medication cost
-  (+0.091), age (+0.058), sex (+0.058); everything else ≤ 0.022.
+- **Reproduced:** the earlier 46-feature version, run with the same settings on a Google Cloud VM
+  (a slightly different 11,525-patient cohort; Synthea output varies by build and machine), reached
+  the same conclusion: gradient boosting AUROC 0.902, AUPRC 0.650, significantly better than the
+  baseline.
+- Top features (permutation importance, drop in AUPRC): prior cost (+0.346), prior medication cost
+  (+0.102), pregnant at index date (+0.058), age (+0.046), sex (+0.029), earlier pregnancies
+  (+0.025); everything else ≤ 0.021.
 
 **Calibration: does it need fixing?** For each of 10 equal-size bins (154 patients each), the
 plot shows the observed high-cost fraction with its 95% Wilson interval, and the script checks
@@ -199,17 +204,17 @@ ranking.
 
 | Model | ECE | Bins with prediction inside the 95% interval | Highest-risk bin: predicted vs. observed |
 |---|---|---|---|
-| Logistic regression | 0.016 | 9/10 | 47.8% vs. 53.2% [45.4–61.0] |
-| **Gradient boosting** | **0.010** | 9/10 | 61.3% vs. 58.4% [50.5–65.9] |
-| Gradient boosting + isotonic | 0.009 | 10/10 | 58.4% vs. 59.1% [51.2–66.5] |
+| Logistic regression | 0.012 | 9/10 | 55.4% vs. 57.8% [49.9–65.3] |
+| **Gradient boosting** | **0.013** | **10/10** | 63.4% vs. 60.4% [52.5–67.8] |
+| Gradient boosting + isotonic | 0.015 | 8/10 | 59.1% vs. 61.7% [53.8–69.0] |
 
-Isotonic minus gradient boosting (paired bootstrap): Brier −0.0002 [−0.0019, +0.0016], AUROC
-+0.001 [−0.004, +0.007], AUPRC +0.001 [−0.014, +0.016]: **no measurable difference, so the simpler
-uncalibrated model is kept.** With 95% intervals, about 1 bin in 20 falls outside by chance, so
-9/10 is consistent with good calibration. (On the 2,284-patient cohort, gradient boosting looked
-overconfident for low-risk patients; at 10,000 patients that pattern disappeared, so it was
-small-sample noise.) No confidence interval is reported for ECE itself: bootstrapping inflates ECE,
-and its percentile interval can even exclude the point estimate.
+Isotonic minus gradient boosting (paired bootstrap): Brier +0.0001 [−0.0016, +0.0018], AUROC
+−0.001 [−0.006, +0.005], AUPRC +0.000 [−0.013, +0.015]: **no measurable difference, so the simpler
+uncalibrated model is kept.** Every gradient boosting bin is within its 95% interval. (On the
+2,284-patient cohort, gradient boosting looked overconfident for low-risk patients; at 10,000
+patients that pattern disappeared, so it was small-sample noise.) No confidence interval is
+reported for ECE itself: bootstrapping inflates ECE, and its percentile interval can even exclude
+the point estimate.
 
 ![Calibration plot with 95% intervals](docs/risk_calibration.png)
 
@@ -217,20 +222,20 @@ and its percentile interval can even exclude the point estimate.
 
 | Group | n | Actually high-cost | Flagged | AUROC |
 |---|---|---|---|---|
-| Female | 819 | 13.6% | 13.9% | 0.846 |
-| Male | 723 | 5.7% | 5.5% | 0.948 |
-| Age 18–44 | 672 | 11.3% | 12.2% | 0.862 |
-| Age 45–64 | 565 | 6.9% | 5.1% | 0.858 |
-| Age 65+ | 305 | 12.1% | 14.1% | 0.976 |
-| Asian | 94 | 4.3% | 6.4% | 0.967 |
-| Black | 148 | 8.8% | 6.8% | 0.905 |
-| White | 1,259 | 10.4% | 10.7% | 0.899 |
+| Female | 819 | 13.6% | 13.7% | 0.856 |
+| Male | 723 | 5.7% | 5.8% | 0.949 |
+| Age 18–44 | 672 | 11.3% | 12.6% | 0.877 |
+| Age 45–64 | 565 | 6.9% | 5.5% | 0.861 |
+| Age 65+ | 305 | 12.1% | 12.5% | 0.978 |
+| Asian | 94 | 4.3% | 8.5% | 0.986 |
+| Black | 148 | 8.8% | 7.4% | 0.919 |
+| White | 1,259 | 10.4% | 10.5% | 0.899 |
 
-Flag rates track actual high-cost rates for sex. Black patients are **slightly under-flagged**
-(6.8% flagged vs. 8.8% high-cost), as are ages 45–64 (5.1% vs. 6.9%), and ranking is weaker for
-women (AUROC 0.846 vs. 0.948 for men). The Black gap appeared in both cohorts, which makes it
-worth investigating (next section); groups under ~150 patients are still too small for firm
-conclusions.
+Flag rates track actual high-cost rates for sex almost exactly. Black patients are **slightly
+under-flagged** (7.4% flagged vs. 8.8% high-cost), as are ages 45–64 (5.5% vs. 6.9%); Asian
+patients are over-flagged (8.5% vs. 4.3%, only 94 patients). Ranking is weaker for women (AUROC
+0.856 vs. 0.949 for men). The Black gap appeared in every cohort and model version, which makes it
+worth investigating (next section); groups under ~150 patients are too small for firm conclusions.
 
 ### Fairness: does predicting cost hide health need? (`fairness_risk.py`)
 
@@ -245,8 +250,8 @@ score they were sicker, because less was spent on their care. This replicates th
   fit on train for the test cohort): 7,642 patients, 691 Black and 6,261 White.
 
 **Q1. At the same cost-model risk score, are Black patients sicker?** Black minus White chronic
-conditions within score deciles: **+0.12 [−0.14, +0.39] → no clear difference**; the per-decile
-gaps go both ways (−0.29 to +0.71) with no consistent pattern.
+conditions within score deciles: **+0.06 [−0.20, +0.34] → no clear difference**; the per-decile
+gaps go both ways (−0.65 to +0.88) with no consistent pattern.
 
 ![Chronic conditions by risk-score decile, Black vs. White patients](docs/risk_fairness.png)
 
@@ -255,8 +260,8 @@ loss on the chronic-condition count; top 10% of scores flagged; Black share of a
 
 | Model trained on | Black share of flagged | Chronic conditions (mean) | Next-year cost (mean) | Actually high-cost |
 |---|---|---|---|---|
-| Cost | 8.8% | 5.2 | $171,529 | 57.1% |
-| Health need | 10.1% | 11.3 | $74,116 | 29.2% |
+| Cost | 9.6% | 5.3 | $172,393 | 58.4% |
+| Health need | 9.9% | 11.3 | $74,040 | 29.2% |
 
 **Honest reading**
 - **No label bias shows up here, and that is expected:** Synthea generates care from disease rules
@@ -266,8 +271,7 @@ loss on the chronic-condition count; top 10% of scores flagged; Black share of a
 - **The label decides who gets help.** The need model flags patients with **twice the chronic
   conditions at less than half the cost**; only 29% of them are high-cost. Choosing the target is a
   program decision (reduce spending vs. reach the sickest), not a modeling detail.
-- The Black share of flagged patients moves from 8.8% to 10.1%; without a confidence interval this
-  small shift is not claimed as a real effect.
+- The Black share of flagged patients barely moves (9.6% vs. 9.9%).
 - Side finding: chronic conditions **peak around the 6th–7th cost-score decile and dip at the 8th–9th**,
   so the highest predicted costs are not always the sickest patients (likely expensive one-off
   episodes).
@@ -275,21 +279,21 @@ loss on the chronic-condition count; top 10% of scores flagged; Black share of a
 ### Explaining the risk model: why is this patient flagged? (`explain_risk.py`)
 
 **Exact TreeSHAP** values for the gradient boosting model on all 1,542 test patients; the script
-checks that each patient's SHAP values add up to the model's output (max error 1.7×10⁻¹⁴) and
+checks that each patient's SHAP values add up to the model's output (max error 2.5×10⁻¹⁴) and
 stops if they do not. For every flagged patient it lists **reason codes**: the features that
 pushed the risk up most, with the patient's actual values.
 
 | Example (synthetic patient) | Predicted risk | Top reasons (SHAP, log-odds) |
 |---|---|---|
-| 63-year-old woman, was high-cost | 100% | total cost last 12 months $1,159,184 (+6.33); medication costs $1,155,409 (+2.91) |
-| 56-year-old woman, was high-cost | 59% | total cost $54,955 (+2.87); 14 active conditions (+0.70); chronic kidney disease stage 3 (+0.23) |
-| 60-year-old woman, was not high-cost | 24% | total cost $71,077 (+2.69); 9 active conditions (+0.25); chronic kidney disease stage 3 (+0.24) |
+| 49-year-old man, was high-cost | 100% | total cost last 12 months $1,221,197 (+6.91); medication costs $1,220,411 (+3.26) |
+| 27-year-old woman, was high-cost | 63% | total cost $131,081 (+2.19); 5 earlier pregnancies (+0.77); fibromyalgia (+0.57); female (+0.52) |
+| 64-year-old man, was not high-cost | 24% | medication costs $23,061 (+1.74); age 64 (+0.87); visit costs $704 (+0.64) |
 
 ![Mean SHAP impact per feature](docs/risk_shap_global.png)
 
-**The biggest driver is sex, and SHAP made it possible to find out why.** Sex has the largest mean
-|SHAP| (0.78, ahead of prior-year cost at 0.66). Checking what high-cost patients actually spent on
-next year:
+**How SHAP led to a better model.** In the first version (46 features, no pregnancy information),
+**sex was the single biggest driver** (mean |SHAP| 0.78, ahead of prior-year cost at 0.66). Checking
+what high-cost patients actually spent on next year explained why:
 
 | Group (test set) | High-cost | Share of their next-year visit cost that was pregnancy-related | High-cost patients with pregnancy visits |
 |---|---|---|---|
@@ -298,22 +302,40 @@ next year:
 | Women 45+ | 8.3% of 445 | 10.9% | 2 / 37 |
 | Men 45+ | 9.2% of 425 | 0% | 0 / 39 |
 
-So **sex and age stand in for pregnancy**, which the model cannot see coming: nearly half of all
-high-cost test patients (74 of 152) were pregnant women under 45. Two honest caveats: this largely
-reflects Synthea's price tables, where prenatal visits carry most of the cost (in real claims,
-delivery dominates); and SHAP shows what the model uses, not what causes cost. The concrete
-improvement it points to is a **pregnancy-status feature at the index date**.
+So **sex and age were standing in for pregnancy**: nearly half of all high-cost test patients (74
+of 152) were pregnant women under 45. Synthea records pregnancy as a *finding*, which the
+disorder-only condition features never saw. Two features were added (**pregnant at the index date**
+and **number of earlier pregnancies**, both with leak tests) and tested with an ablation
+(`ablation_risk.py`): the same gradient boosting model with vs. without them, on the same patients.
 
-SHAP and permutation importance rank features differently (sex first vs. prior cost first) because
-they answer different questions: the average push on each patient's score vs. how much accuracy is
-lost without the feature.
+| Metric | Without | With | Difference [95% CI] | Verdict |
+|---|---|---|---|---|
+| AUROC | 0.902 | 0.908 | +0.006 [−0.001, +0.012] | no clear difference |
+| **AUPRC** | 0.665 | **0.692** | **+0.027 [+0.008, +0.046]** | **better** |
+| Precision@top 10% | 0.584 | 0.604 | +0.019 [−0.006, +0.058] | no clear difference |
+| **Brier** | 0.052 | **0.050** | **−0.003 [−0.005, −0.001]** | **better** |
+
+The rule set in advance (adopt only if AUROC or AUPRC measurably improves and Brier is not worse)
+was met, so the features were **adopted**; every number above uses the 48-feature model. With them,
+sex drops from #1 to #2 in SHAP importance (0.78 → 0.57), prior-year cost is #1 again, and
+**earlier pregnancies** ranks #4. For women under 45, AUROC rose from 0.732 to 0.763; patients
+pregnant at the index date (41, of whom 80.5% became high-cost) went from 90.2% to 97.6% flagged.
+Sex still matters because most of these costs come from pregnancies that had **not begun** at the
+index date: at most 33 of the 74 high-cost young women were already pregnant then.
+
+Caveats: this pattern largely reflects Synthea's price tables, where prenatal visits carry most of
+the cost (in real claims, delivery dominates); and SHAP shows what the model uses, not what causes
+cost. SHAP and permutation importance rank features differently (sex #2 vs. #5) because they answer
+different questions: the average push on each patient's score vs. how much accuracy is lost
+without the feature.
 
 ### Tests
-`python -m pytest -q test_router.py test_risk_dataset.py`: **72 unit tests**: 66 for the router
-(including every failure found in the held-out sets) and 6 for the risk dataset (no future
-information in features, outcome columns never used as features, feature values, health-need
-outcomes, medication cost proration, deterministic patient split). The leak guard was
-mutation-tested: weakening it makes two tests fail.
+`python -m pytest -q test_router.py test_risk_dataset.py`: **74 unit tests**: 66 for the router
+(including every failure found in the held-out sets) and 8 for the risk dataset (no future
+information in features, outcome columns never used as features, pregnancy features, feature
+groups for ablations, feature values, health-need outcomes, medication cost proration,
+deterministic patient split). Both leak guards were mutation-tested: breaking them on purpose
+makes the tests fail.
 
 ## Limitations
 - **Synthetic data**: Synthea is rule-generated; some values are clinically unrealistic (e.g. HbA1c
@@ -380,6 +402,7 @@ python build_risk_dataset.py cohort/output/csv data/risk   # leakage-safe train/
 python train_risk.py                                       # metrics, CIs, calibration, subgroups
 python fairness_risk.py                                    # same score, same need? cost vs. need label
 python explain_risk.py data/risk cohort/output/csv         # SHAP reason codes + what high-cost patients spent on
+python ablation_risk.py data/risk preg_                    # does a feature group help? (with vs. without)
 # other folders: python build_risk_dataset.py <csv_dir> <out_dir>; python train_risk.py <out_dir>
 ```
 
@@ -403,12 +426,12 @@ python explain_risk.py data/risk cohort/output/csv         # SHAP reason codes +
 | `train_risk.py` | Baseline vs. logistic regression vs. gradient boosting (+ isotonic check); CIs, per-bin calibration intervals, subgroups |
 | `fairness_risk.py` | Label-choice bias test (Obermeyer et al. 2019): need at equal risk score; cost vs. need model |
 | `explain_risk.py` | Exact TreeSHAP: global drivers, per-patient reason codes, cost-driver check by sex and age |
+| `ablation_risk.py` | Feature-group ablation: with vs. without, paired bootstrap, adoption rule, SHAP shift |
 | `test_router.py`, `test_risk_dataset.py` | Unit tests |
 
 ## Next steps
 - Fresh held-out set for the latest router version
-- Risk model: pregnancy-status feature at the index date (SHAP showed sex and age standing in for
-  pregnancy); run the fairness test on real claims or EHR data
+- Risk model: run the fairness test on real claims or EHR data
 - Care-gap detection (e.g. diabetes with HbA1c above target and no medication on record)
 - Prior-authorization assistant over public coverage policies, with a human reviewer in the loop
 - Validate on real de-identified data (MIMIC-IV)

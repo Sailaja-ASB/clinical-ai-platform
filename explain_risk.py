@@ -54,7 +54,8 @@ CONDITION = {f"cond_{i:02d}": c.replace(" (disorder)", "") for i, c in enumerate
 NAMES = {"prior_cost": "total cost, last 12 months", "prior_enc_cost": "visit costs, last 12 months",
          "prior_med_cost": "medication costs, last 12 months", "n_active_conditions": "active conditions",
          "n_active_meds": "active medications", "age": "age", "female": "sex",
-         "lab_hba1c": "latest HbA1c", "lab_systolic_bp": "latest systolic BP", "lab_bmi": "latest BMI"}
+         "lab_hba1c": "latest HbA1c", "lab_systolic_bp": "latest systolic BP", "lab_bmi": "latest BMI",
+         "preg_at_index": "pregnant at index date", "preg_prior_count": "earlier pregnancies"}
 
 
 def readable(feature, value):
@@ -70,6 +71,8 @@ def readable(feature, value):
         return f"{name}: ${value:,.0f}"
     if feature == "female":
         return "sex: female" if value == 1 else "sex: male"
+    if feature == "preg_at_index":
+        return "pregnant at the index date" if value == 1 else "not pregnant at the index date"
     if feature == "lab_hba1c":
         return f"{name}: {value:.1f}%"
     if feature == "lab_systolic_bp":
@@ -85,6 +88,8 @@ def short_value(feature, value):
         return "yes" if value == 1 else "no"
     if feature == "female":
         return "female" if value == 1 else "male"
+    if feature == "preg_at_index":
+        return "yes" if value == 1 else "no"
     if feature.endswith("_cost"):
         return f"${value:,.0f}"
     return f"{value:.1f}" if feature in ("lab_hba1c", "lab_bmi") else f"{value:.0f}"
