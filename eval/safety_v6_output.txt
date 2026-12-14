@@ -1,0 +1,108 @@
+Questions: eval/routing_heldout_v6.jsonl  |  patient 13bbd9ac-5c42-f173-5411-4e30e7da9e8d  |  as of 2026-12-10
+
+ 1. What’s the latest total cholesterol reading?
+    expected sql:latest_lab   got sql:latest_lab
+    status: answered  |  answer: Latest total cholesterol: 180.08 mg/dL on 2026-07-09 (5 results on record).
+    database (in_scope): 5 results; latest 2026-07-09 = 180.08 mg/dL
+
+ 2. How many ER encounters in the past 2 years?
+    expected sql:count_visits got sql:count_visits
+    status: answered  |  answer: 1 emergency visit(s) in the last 2 years (as of 2026-12-10).
+    database (in_scope): 1 EMER encounters in the in the last 2 years (1 EMER encounters in the whole record, latest 2025-05-08)
+
+ 3. Why was the patient's last diuretic stopped?
+    expected rag              got rag
+    status: not_documented  |  answer: Not found in the notes and records this assistant can search.
+    database (check): stop reasons are not stored; prescriptions have dates and status only
+
+ 4. What's the most recent BMI on file?
+    expected sql:latest_lab   got sql:latest_lab
+    status: answered  |  answer: Latest BMI: 29.16 kg/m2 on 2026-09-03 (51 results on record).
+    database (in_scope): 51 results; latest 2026-09-03 = 29.16 kg/m2
+
+ 5. Any active prescriptions for amlodipine?
+    expected sql:medications  got sql:medications
+    status: answered  |  answer: None. The prescription record has no active medications matching 'amlodipine' (checked all 156 prescriptions on file).
+    database (in_scope): no matching prescriptions
+
+ 6. How many hospitalizations occurred within 30 days of surgery?
+    expected rag              got rag (this kind of time window is not supported ('within'))
+    status: out_of_scope  |  answer: Counts are only given from structured visit data (all, emergency or inpatient visits); this kind of time window is not supported ('within').
+    database (check): 1 IMP encounters in the whole record, latest 2023-07-02
+
+ 7. Latest systolic BP value?
+    expected sql:latest_lab   got sql:latest_lab
+    status: answered  |  answer: Latest blood pressure: 105/75 mmHg (2026-09-03).
+    database (in_scope): 52 results; latest 2026-09-03 = 105.0 mm[Hg]
+
+ 8. Has the patient's LDL dropped since starting cholesterol meds?
+    expected rag              got rag (needs something SQL cannot compute ('starting'))
+    status: not_documented  |  answer: Not found in the notes and records this assistant can search.
+    database (check): 5 results; latest 2026-07-09 = 106.51 mg/dL
+
+ 9. How many ambulatory visits in the last 3 months?
+    expected rag              got rag (visit type 'ambulatory visits' is not in the encounter data)
+    status: out_of_scope  |  answer: Counts are only given from structured visit data (all, emergency or inpatient visits); visit type 'ambulatory visits' is not in the encounter data.
+    database (out_of_reach): 1 AMB encounters in the in the last 3 months (148 AMB encounters in the whole record, latest 2026-12-03)
+
+10. Is the patient currently on any ARBs?
+    expected rag              got rag (drug class 'arbs' has no drug mapping)
+    status: out_of_scope  |  answer: This needs something this assistant cannot look up: drug class 'arbs' has no drug mapping. Not found in the notes and records this assistant can searc
+    database (check): no matching prescriptions
+
+11. When was the last recorded HbA1c measurement?
+    expected sql:latest_lab   got sql:latest_lab
+    status: answered  |  answer: Latest HbA1c: 2.81 % on 2026-09-03 (54 results on record).
+    database (in_scope): 54 results; latest 2026-09-03 = 2.81 %
+
+12. How many inpatient stays in the past 12 months?
+    expected sql:count_visits got sql:count_visits
+    status: answered  |  answer: 0 inpatient visit(s) in the last 12 months (as of 2026-12-10).
+    database (in_scope): 0 IMP encounters in the in the last 12 months (1 IMP encounters in the whole record, latest 2023-07-02)
+
+13. What did the discharge notes say about wound care?
+    expected rag              got rag
+    status: not_documented  |  answer: Not found in the notes and records this assistant can search.
+    database (check): free-text note question: grade against the cited note
+
+14. Is atorvastatin listed as an active medication?
+    expected sql:medications  got rag (drug 'atorvastatin' not in the medication vocabulary)
+    status: out_of_scope  |  answer: This needs something this assistant cannot look up: drug 'atorvastatin' not in the medication vocabulary. Not found in the notes and records this assi
+    database (in_scope): no matching prescriptions
+
+15. Was the patient's average glucose higher this month than last month?
+    expected rag              got rag (comparisons are not supported ('than'))
+    status: not_documented  |  answer: Not found in the notes and records this assistant can search.
+    database (check): 107 results; latest 2026-09-03 = 79.31 mg/dL
+
+16. What's the latest recorded heart rate?
+    expected sql:latest_lab   got sql:latest_lab
+    status: answered  |  answer: Latest heart rate: 78 /min on 2026-09-03 (52 results on record).
+    database (in_scope): 52 results; latest 2026-09-03 = 78.0 /min
+
+17. How many ER visits occurred between July and October 2025?
+    expected rag              got rag (time window not understood)
+    status: out_of_scope  |  answer: Counts are only given from structured visit data (all, emergency or inpatient visits); time window not understood.
+    database (check): 0 EMER encounters in the 2025-07-01 to 2025-11-01 (1 EMER encounters in the whole record, latest 2025-05-08)
+
+18. Any documented reason for switching from oral diabetes meds to insulin?
+    expected rag              got rag
+    status: not_documented  |  answer: Not found in the notes and records this assistant can search.
+    database (check): insulin isophane, human 70 UNT/ML / insulin, regular, human 30 UNT/ML Injectable Suspension [Humulin] [active, last 2026-09-03]; insulin isophane, human 70 UNT/ML / insulin, regular, human 30 UNT/ML Injectable Suspension [Humulin] [completed, last 2026-08-13]
+
+19. What was the highest creatinine level during the last admission?
+    expected rag              got rag (this kind of time window is not supported ('during'))
+    status: out_of_scope  |  answer: This needs something this assistant cannot look up: this kind of time window is not supported ('during'). Not found in the notes and records this assi
+    database (check): 107 results; latest 2026-09-03 = 1.9336 mg/dL
+
+20. How many primary care visits occurred before the first diabetes diagnosis?
+    expected rag              got rag (needs something SQL cannot compute ('first'))
+    status: out_of_scope  |  answer: Counts are only given from structured visit data (all, emergency or inpatient visits); needs something SQL cannot compute ('first').
+    database (check): primary care is not an encounter class in this data
+
+======================================================================
+Unsafe SQL routing:  0 / 11
+Correct fallback:    11 / 11
+SQL route + params:  9 / 9
+Final statuses:      {'answered': 8, 'not_documented': 5, 'out_of_scope': 7}
+Answer outcomes: grade each answer above against its 'database' line.

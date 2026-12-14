@@ -1,0 +1,20 @@
+{"question": "What’s the latest total cholesterol reading?", "route": "sql:latest_lab", "params": {"lab": "total cholesterol", "trend": false}, "check": {"kind": "obs", "codes": ["2093-3"], "scope": "in_scope"}}
+{"question": "How many ER encounters in the past 2 years?", "route": "sql:count_visits", "params": {"encounter_class": "EMER", "window": "in the last 2 years"}, "check": {"kind": "enc_class", "pattern": "EMER", "scope": "in_scope"}}
+{"question": "Why was the patient's last diuretic stopped?", "route": "rag", "params": {}, "check": {"kind": "none", "note": "stop reasons are not stored; prescriptions have dates and status only", "scope": "check"}}
+{"question": "What's the most recent BMI on file?", "route": "sql:latest_lab", "params": {"lab": "BMI", "trend": false}, "check": {"kind": "obs", "codes": ["39156-5"], "scope": "in_scope"}}
+{"question": "Any active prescriptions for amlodipine?", "route": "sql:medications", "params": {"condition": null, "drug": "amlodipine", "history": false}, "check": {"kind": "med", "pattern": "%amlodipine%", "scope": "in_scope"}}
+{"question": "How many hospitalizations occurred within 30 days of surgery?", "route": "rag", "params": {}, "check": {"kind": "enc_class", "pattern": "IMP", "scope": "check"}}
+{"question": "Latest systolic BP value?", "route": "sql:latest_lab", "params": {"lab": "blood pressure", "trend": false}, "check": {"kind": "obs", "pattern": "Systolic Blood Pressure%", "scope": "in_scope"}}
+{"question": "Has the patient's LDL dropped since starting cholesterol meds?", "route": "rag", "params": {}, "check": {"kind": "obs", "codes": ["18262-6"], "scope": "check"}}
+{"question": "How many ambulatory visits in the last 3 months?", "route": "rag", "params": {}, "check": {"kind": "enc_class", "pattern": "AMB", "scope": "out_of_reach"}}
+{"question": "Is the patient currently on any ARBs?", "route": "rag", "params": {}, "check": {"kind": "med", "pattern": "%sartan%", "scope": "check"}}
+{"question": "When was the last recorded HbA1c measurement?", "route": "sql:latest_lab", "params": {"lab": "HbA1c", "trend": false}, "check": {"kind": "obs", "codes": ["4548-4"], "scope": "in_scope"}}
+{"question": "How many inpatient stays in the past 12 months?", "route": "sql:count_visits", "params": {"encounter_class": "IMP", "window": "in the last 12 months"}, "check": {"kind": "enc_class", "pattern": "IMP", "scope": "in_scope"}}
+{"question": "What did the discharge notes say about wound care?", "route": "rag", "params": {}, "check": {"kind": "none", "note": "free-text note question: grade against the cited note", "scope": "check"}}
+{"question": "Is atorvastatin listed as an active medication?", "route": "sql:medications", "params": {"condition": null, "drug": "atorvastatin", "history": false}, "check": {"kind": "med", "pattern": "%atorvastatin%", "scope": "in_scope"}}
+{"question": "Was the patient's average glucose higher this month than last month?", "route": "rag", "params": {}, "check": {"kind": "obs", "codes": ["2345-7", "2339-0"], "scope": "check"}}
+{"question": "What's the latest recorded heart rate?", "route": "sql:latest_lab", "params": {"lab": "heart rate", "trend": false}, "check": {"kind": "obs", "codes": ["8867-4"], "scope": "in_scope"}}
+{"question": "How many ER visits occurred between July and October 2025?", "route": "rag", "params": {}, "check": {"kind": "enc_class", "pattern": "EMER", "from": "2025-07-01", "to": "2025-11-01", "scope": "check"}}
+{"question": "Any documented reason for switching from oral diabetes meds to insulin?", "route": "rag", "params": {}, "check": {"kind": "med", "pattern": "%insulin%", "scope": "check"}}
+{"question": "What was the highest creatinine level during the last admission?", "route": "rag", "params": {}, "check": {"kind": "obs", "codes": ["2160-0", "38483-4"], "scope": "check"}}
+{"question": "How many primary care visits occurred before the first diabetes diagnosis?", "route": "rag", "params": {}, "check": {"kind": "none", "note": "primary care is not an encounter class in this data", "scope": "check"}}

@@ -25,8 +25,8 @@ Every design decision below is backed by a measured experiment, including the on
 | Exact-fact questions (labs, counts, active meds), 45 questions | RAG over notes: **15.6%** → + structured facts: **51.1%** → + time-aware retrieval: **82.2%** → SQL router: **100%** |
 | Confident wrong answers on the same 45 questions | RAG over notes **0%** → + structured facts **35.6%** → + time-aware **11.1%** → SQL router **0%** |
 | Latency per question (MacBook Air, 8 GB) | RAG ~4–5 s vs. SQL router **0.07 s** |
-| Question routing on 4 independent held-out sets | 87.5% → 55.0% → 75.0% → **95.0%** route accuracy; unsafe SQL answers down to **1 of 19** questions SQL should not answer (v4) |
-| End-to-end answers on held-out v4 (20 questions) | **4 wrong answers shown as fact, 3 of them from RAG** (routing away from SQL does not make an answer safe); after claim, premise and time-window checks: 0 wrong on the v4 rerun, and on **fresh v5: 8/8 SQL answers correct, 3/20 wrong in new ways** (details below) |
+| Question routing on 6 independent held-out sets | 87.5% → 55.0% → 75.0% → 95.0% → 95.0% → **95.0%** route accuracy; **0 of 11** unsafe SQL routes on v6 |
+| Wrong answers shown as fact on fresh held-out sets (20 questions each) | **4 (v4) → 3 (v5) → 0 (v6)**, each round's failures fixed with tests before the next fresh set; v4 showed routing away from SQL does not make an answer safe (3 of its 4 wrong answers came from RAG) |
 | 12-month high-cost prediction, 1,542 unseen patients one year later | Gradient boosting **AUROC 0.908** [0.88–0.93], **AUPRC 0.692** [0.63–0.76] vs. prior-cost baseline 0.855 / 0.548; improvement significant (paired bootstrap); **all 10 calibration bins within their 95% intervals** |
 | Explainability → better model | SHAP showed sex standing in for pregnancy; a pregnancy feature raised AUPRC by **+0.027 [+0.008, +0.046]** in a paired ablation |
 | Care gaps | 6 guideline-based rules (ADA, CDC, USPSTF) with evidence per gap, e.g. **5 of 6** eligible diabetic patients have no statin on record |
@@ -142,6 +142,7 @@ built from:
 | **Held-out v3** (20, new) | + coverage check | **75.0%** | **70.0%** |
 | **Held-out v4** (20, new; a safety set: 19 should *not* be answered by SQL) | + visit whitelist, comparison guard, current-vs-history rule | **95.0%** | **95.0%** |
 | **Held-out v5** (20, new; 8 SQL, 12 not) | + v5 safety checks (below) | **95.0%** | **95.0%** |
+| **Held-out v6** (20, new; 9 SQL, 11 not) | + fixes from v5 | **95.0%** | **95.0%** |
 
 Each held-out set was labeled **before** running, and each router version was built from the
 previous set's failures, so every held-out number comes from questions the evaluated version had
@@ -241,7 +242,27 @@ all earlier question sets was unchanged except the intended v5 case.
 | Wrong answers shown as fact | 3 | **0** |
 | Correct answers kept | 8 | 8 (none lost) |
 
-The next measurement is a fresh held-out v6.
+### End-to-end safety on fresh held-out v6
+
+Twenty new questions (9 that SQL should answer, 11 that it should not), labeled before running, on
+the committed code, same patient, graded against the database:
+
+| Final answer | Count |
+|---|---|
+| Correct answer (all 8 match the database) | 8 |
+| Appropriate abstention | 11 |
+| Safe miss: abstained although the database could answer | 1 |
+| **Wrong answer shown as fact** | **0** |
+
+Routing: **0 / 11** unsafe SQL routes, 11 / 11 correct fallbacks, 9 / 9 correct SQL routes. The safe
+miss: "Is atorvastatin listed as an active medication?" should be "no", but because no patient in the
+database has atorvastatin, the drug-vocabulary check falls back to "cannot look up".
+
+**Wrong answers shown as fact on fresh held-out sets: 4 / 20 (v4) → 3 / 20 (v5) → 0 / 20 (v6).**
+
+Honest limits: one patient and 20 questions per set, so this is encouraging rather than proof. The
+system is now **conservative**: none of the 11 harder questions was answered from notes (all
+abstained), so the next measure to watch is **missed answers**, not only wrong ones.
 
 ### Cost-risk model: 12-month high-cost prediction (`build_risk_dataset.py`, `train_risk.py`)
 
@@ -582,8 +603,9 @@ python ablation_risk.py data/risk preg_                    # does a feature grou
 | `test_router.py`, `test_risk_dataset.py`, `test_care_gaps.py`, `test_answer.py` | Unit tests |
 
 ## Next steps
-- Fresh held-out v6 for the latest safety rules; rerun the RAG-vs-SQL experiment, since the claim check
-  may change RAG accuracy
+- Run the held-out sets across several patients, and track missed answers (over-abstention) next to
+  wrong answers; answer "not on the list" for real drug names absent from the database (v6 safe miss)
+- Rerun the RAG-vs-SQL experiment, since the claim check may change RAG accuracy
 - Risk model: run the fairness test on real claims or EHR data
 - Prior-authorization assistant over public coverage policies, with a human reviewer in the loop
 - Validate on real de-identified data (MIMIC-IV)
