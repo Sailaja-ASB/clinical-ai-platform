@@ -428,6 +428,9 @@ class SqlAnswerer:
         # Fixed "as of" date = last recorded encounter, so time windows are reproducible
         self.as_of = self.con.execute("SELECT MAX(start_time) FROM encounters").fetchone()[0]
 
+    def has_patient(self, patient_id):
+        return self.con.execute("SELECT 1 FROM encounters WHERE patient_id = ? LIMIT 1", [patient_id]).fetchone() is not None
+
     def latest_lab(self, patient_id, lab, codes, trend):
         rows = self.con.execute(
             """SELECT observation_id, loinc_code, display, value_num, unit, effective_time
@@ -581,8 +584,13 @@ SCOPE_REASON = re.compile(r"lab not supported|not in the encounter data|are not 
 
 
 def ask(patient_id, question, sql=None, retriever=None, classifier="llm"):
-    route, params = classify_llm(question) if classifier == "llm" else classify(question)
     sql = sql or SqlAnswerer()
+    if not sql.has_patient(patient_id):
+        # An unknown or shortened ID matches no rows, so every SQL answer would be a false "None" / "0 visits"
+        return {"route": "none", "interpretation": "patient check", "status": "patient_not_found",
+                "answer": f"Patient '{patient_id}' was not found in the database; nothing was looked up.",
+                "evidence": [], "citations": [], "dropped_citations": []}
+    route, params = classify_llm(question) if classifier == "llm" else classify(question)
     if route.startswith("sql:"):
         if route == "sql:latest_lab":
             result = sql.latest_lab(patient_id, **params)

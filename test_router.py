@@ -275,6 +275,9 @@ def test_calendar_windows_we_support_still_reach_sql(question):
 class _FakeSql:
     as_of = datetime(2026, 12, 10, tzinfo=timezone.utc)
 
+    def has_patient(self, patient_id):
+        return True
+
 
 def _ask_with(monkeypatch, reason, rag_status):
     import answer
@@ -412,3 +415,12 @@ def test_brand_name_is_searched_as_its_generic(med_db):
     assert out["status"] == "answered" and "Simvastatin 20 MG" in out["answer"] and "generic name, simvastatin" in out["answer"]
     out = med_db.medications("p1", None, "lasix", False)  # in the history, not active
     assert "last prescribed on 2025-01-01" in out["answer"] and "furosemide" in out["answer"]
+
+
+# ---- unknown patient ID: a shortened ID once produced "None (checked all 0 prescriptions)" ---------
+def test_unknown_patient_is_reported_not_answered(med_db, monkeypatch):
+    import router
+    monkeypatch.setattr(router, "classify_llm", lambda q: pytest.fail("must not classify for an unknown patient"))
+    out = router.ask("p1-short", "Is she on atorvastatin?", sql=med_db)
+    assert out["status"] == "patient_not_found" and "not found" in out["answer"]
+    assert med_db.has_patient("p1") and not med_db.has_patient("p1-short")
