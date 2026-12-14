@@ -9,6 +9,7 @@ import time
 import duckdb
 import streamlit as st
 
+from care_gaps import patient_gaps
 from retrieval import PatientRetriever
 from router import DB_PATH, SqlAnswerer, ask
 
@@ -60,6 +61,14 @@ def patient_summary(patient_id):
     return conditions, meds, visits
 
 
+@st.cache_data
+def care_gaps_for(patient_id):
+    con = duckdb.connect(DB_PATH, read_only=True)
+    gaps = patient_gaps(con, patient_id)
+    con.close()
+    return gaps
+
+
 sql, retriever = load()
 patients = patient_list()
 
@@ -76,6 +85,13 @@ with st.sidebar:
     st.metric("Encounters on file", n_visits)
     st.write("**Active conditions**")
     st.write("\n".join(f"- {c}" for c in conditions) or "None recorded")
+    gaps = care_gaps_for(patient_id)
+    st.write(f"**Care gaps ({len(gaps)})**")
+    for g in gaps:
+        st.warning(f"**{g['title']}**  \n{g['evidence']}  \n_{g['guideline']}_")
+    if not gaps:
+        st.success("No open care gaps in the record")
+    st.caption("Gaps are in the record: care given elsewhere or not documented also shows up.")
     st.divider()
     classifier = st.radio("Question router", ["llm", "regex"], horizontal=True,
                           help="LLM: understands paraphrases. Regex: instant rules (fallback).")

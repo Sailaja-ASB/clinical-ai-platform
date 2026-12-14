@@ -28,6 +28,7 @@ Every design decision below is backed by a measured experiment, including the on
 | Question routing on 3 independent held-out sets | 87.5% → 55.0% → 75.0% route accuracy, with unsafe answers reduced from 9 to 3 per 20 questions (details below) |
 | 12-month high-cost prediction, 1,542 unseen patients one year later | Gradient boosting **AUROC 0.908** [0.88–0.93], **AUPRC 0.692** [0.63–0.76] vs. prior-cost baseline 0.855 / 0.548; improvement significant (paired bootstrap); **all 10 calibration bins within their 95% intervals** |
 | Explainability → better model | SHAP showed sex standing in for pregnancy; a pregnancy feature raised AUPRC by **+0.027 [+0.008, +0.046]** in a paired ablation |
+| Care gaps | 6 guideline-based rules (ADA, CDC, USPSTF) with evidence per gap, e.g. **5 of 6** eligible diabetic patients have no statin on record |
 | Privacy | **0** patient names left in 38,004 note chunks (automated check); **0** cross-patient leaks across all isolation tests |
 
 ## Architecture
@@ -329,13 +330,54 @@ cost. SHAP and permutation importance rank features differently (sex #2 vs. #5) 
 different questions: the average push on each patient's score vs. how much accuracy is lost
 without the feature.
 
+### Care gaps: recommended care with no record of it (`care_gaps.py`)
+
+Six HEDIS-style rules, each a short readable check on the FHIR tables based on a public guideline.
+Every gap comes with its **evidence** (the last date found, or "no record"), and the demo app shows
+the selected patient's gaps in the sidebar.
+
+| Gap | Who is eligible | Gap when | Source |
+|---|---|---|---|
+| Diabetes: HbA1c test overdue | active type 2 diabetes | no HbA1c in the last 6 months | ADA Standards of Care |
+| Diabetes: no statin on record | active type 2 diabetes, age 40–75 | no active statin prescription | ADA Standards of Care |
+| Blood pressure not controlled | active hypertension | latest reading ≥ 140/90 (systolic and diastolic from the same reading) | HEDIS-style control target |
+| Flu vaccine due | age 18+ | no influenza vaccine in the last 12 months | CDC |
+| Colorectal cancer screening due | age 45–75 | no colonoscopy in 10 years and no stool test in 1 year | USPSTF 2021 |
+| Breast cancer screening due | women 40–74 | no mammogram in 2 years | USPSTF 2024 |
+
+**Results** (as of 2026-12-10, 100 living patients):
+
+| Gap | Open / eligible |
+|---|---|
+| Diabetes: HbA1c test overdue | 2 / 8 (25%) |
+| Diabetes: no statin on record | 5 / 6 (83%) |
+| Blood pressure not controlled | 1 / 16 (6%) |
+| Flu vaccine due | 14 / 70 (20%) |
+| Colorectal cancer screening due | 11 / 28 (39%) |
+| Breast cancer screening due | 14 / 18 (78%) |
+
+Each gap reads like *"Diabetes: HbA1c test overdue: last HbA1c: <date> (<value>%)"* or
+*"Colorectal cancer screening due: age <age>; last colonoscopy: no record; last stool test: no record"*.
+
+**Honest reading**
+- These are gaps **in the record**: care given elsewhere or not documented also shows up, so each
+  gap is a prompt to check, not proof that care was missed.
+- The rates reflect **Synthea's simulated care**, not real practice: for example, Synthea rarely
+  generates mammograms, so 78% of eligible women show a breast-screening gap.
+- The rules are simplified versions of the guidelines (no exclusions such as prior mastectomy or
+  colectomy, no statin intolerance), and the eligible groups are small (6 to 70 patients).
+- **Tested:** 9 unit tests cover both sides of every cutoff, eligibility, deceased patients and
+  records dated after the as-of date. Mutation check: deliberately breaking three rules made the
+  tests fail; one break was initially **not** caught (lab results dated after the as-of date), which
+  exposed a missing test, now added.
+
 ### Tests
-`python -m pytest -q test_router.py test_risk_dataset.py`: **74 unit tests**: 66 for the router
+`python -m pytest -q test_router.py test_risk_dataset.py test_care_gaps.py`: **83 unit tests**: 66 for the router
 (including every failure found in the held-out sets) and 8 for the risk dataset (no future
 information in features, outcome columns never used as features, pregnancy features, feature
 groups for ablations, feature values, health-need outcomes, medication cost proration,
-deterministic patient split). Both leak guards were mutation-tested: breaking them on purpose
-makes the tests fail.
+deterministic patient split) and 9 for care gaps. The leak guards and care-gap rules were
+mutation-tested: breaking them on purpose makes the tests fail.
 
 ## Limitations
 - **Synthetic data**: Synthea is rule-generated; some values are clinically unrealistic (e.g. HbA1c
@@ -362,7 +404,8 @@ streamlit run app.py
 
 Pick a synthetic patient (shown only by age, sex and conditions; never by name), ask a question or
 click an example, and see how it was understood, which route answered it (SQL or RAG), the answer,
-and its evidence: database rows for SQL answers, cited note chunks for RAG answers. Streamlit usage
+and its evidence: database rows for SQL answers, cited note chunks for RAG answers. The sidebar lists
+the patient's open **care gaps** with their evidence and guideline. Streamlit usage
 statistics are disabled in `.streamlit/config.toml`.
 
 ## Run it
@@ -382,6 +425,8 @@ python build_embeddings.py all  # notes + facts corpus
 
 python router.py <patient_id> "How many ER visits in the last 12 months?"
 python router.py <patient_id> "Has the patient had a chest cold or lung infection?"
+python care_gaps.py                         # care-gap rates across all patients
+python care_gaps.py <patient_id>            # one patient's gaps with evidence
 ```
 
 Evaluations: `build_eval_set.py` + `eval_retrieval.py`, `eval_router.py`, `eval_routing.py --llm --file eval/<set>.jsonl`.
@@ -420,19 +465,19 @@ python ablation_risk.py data/risk preg_                    # does a feature grou
 | `build_eval_set.py`, `eval_retrieval.py` | Retrieval evaluation |
 | `eval_router.py` | RAG vs. SQL experiment |
 | `eval_routing.py`, `eval/` | Routing evaluation on paraphrase and held-out question sets |
-| `app.py` | Streamlit demo UI |
+| `app.py` | Streamlit demo UI (with care-gap panel) |
+| `care_gaps.py` | Six guideline-based care-gap rules with evidence |
 | `build_risk_dataset.py` | Leakage-safe cohort: index dates, patient split, prorated costs, features, cost and health-need outcomes |
 | `risk_models.py` | Shared feature selection (outcome columns excluded) and model settings |
 | `train_risk.py` | Baseline vs. logistic regression vs. gradient boosting (+ isotonic check); CIs, per-bin calibration intervals, subgroups |
 | `fairness_risk.py` | Label-choice bias test (Obermeyer et al. 2019): need at equal risk score; cost vs. need model |
 | `explain_risk.py` | Exact TreeSHAP: global drivers, per-patient reason codes, cost-driver check by sex and age |
 | `ablation_risk.py` | Feature-group ablation: with vs. without, paired bootstrap, adoption rule, SHAP shift |
-| `test_router.py`, `test_risk_dataset.py` | Unit tests |
+| `test_router.py`, `test_risk_dataset.py`, `test_care_gaps.py` | Unit tests |
 
 ## Next steps
 - Fresh held-out set for the latest router version
 - Risk model: run the fairness test on real claims or EHR data
-- Care-gap detection (e.g. diabetes with HbA1c above target and no medication on record)
 - Prior-authorization assistant over public coverage policies, with a human reviewer in the loop
 - Validate on real de-identified data (MIMIC-IV)
 - 100,000+ patients with PySpark; serve records through a FHIR server
