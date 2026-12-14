@@ -256,7 +256,11 @@ the committed code, same patient, graded against the database:
 
 Routing: **0 / 11** unsafe SQL routes, 11 / 11 correct fallbacks, 9 / 9 correct SQL routes. The safe
 miss: "Is atorvastatin listed as an active medication?" should be "no", but because no patient in the
-database has atorvastatin, the drug-vocabulary check falls back to "cannot look up".
+database has atorvastatin, the drug-vocabulary check falls back to "cannot look up". **Fixed after v6**:
+a plausible drug name that no patient takes now gets a documented "None" with a note that names are
+matched as written; brand names are mapped to generics ("Zocor" → simvastatin, with the mapping stated);
+and a likely typo ("simvastatn") gets "not in the medication vocabulary (did you mean 'simvastatin'?)"
+instead of a false "None".
 
 **Wrong answers shown as fact on fresh held-out sets: 4 / 20 (v4) → 3 / 20 (v5) → 0 / 20 (v6).**
 
@@ -516,8 +520,8 @@ Each gap reads like *"Diabetes: HbA1c test overdue: last HbA1c: <date> (<value>%
   exposed a missing test, now added.
 
 ### Tests
-`python -m pytest -q test_router.py test_risk_dataset.py test_care_gaps.py test_answer.py`: **118 unit tests**: 88 for the router
-(including every failure found in the held-out sets) and 8 for the risk dataset (no future
+`python -m pytest -q test_router.py test_risk_dataset.py test_care_gaps.py test_answer.py`: **122 unit tests**: 92 for the router
+(including every failure found in the held-out sets, plus brand names, typos and absent drugs) and 8 for the risk dataset (no future
 information in features, outcome columns never used as features, pregnancy features, feature
 groups for ablations, feature values, health-need outcomes, medication cost proration,
 deterministic patient split), 9 for care gaps and 13 for answer validation (citations, claim and
@@ -629,8 +633,7 @@ python ablation_risk.py data/risk preg_                    # does a feature grou
 
 ## Next steps
 - Rerun the multi-patient check on the v7 code, then a fresh held-out set; track missed answers
-  (over-abstention) next to wrong answers; answer "not on the list" for real drug names absent from the
-  database (v6 safe miss)
+  (over-abstention) next to wrong answers
 - Rerun the RAG-vs-SQL experiment, since the claim check may change RAG accuracy
 - Risk model: run the fairness test on real claims or EHR data
 - Prior-authorization assistant over public coverage policies, with a human reviewer in the loop
