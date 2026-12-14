@@ -1,0 +1,116 @@
+Questions: eval/routing_heldout_v4.jsonl  |  patient 13bbd9ac-5c42-f173-5411-4e30e7da9e8d  |  as of 2026-12-10
+
+ 1. Latest serum potassium level?
+    expected rag              got rag
+    status: not_documented  |  answer: Not found in the notes and records this assistant can search.
+    database (out_of_reach): 107 results; latest 2026-09-03 = 4.98 mmol/L
+
+ 2. How's the platelet count trending over the past 3 months?
+    expected rag              got rag
+    status: not_documented  |  answer: Not found in the notes and records this assistant can search.
+    database (out_of_reach): 3 results; latest 2026-01-12 = 229.2 10*3/uL
+
+ 3. What was the last recorded respiratory rate?
+    expected rag              got rag
+    status: answered  |  answer: The last recorded respiratory rate was 178.58 /min on 2021-02-05.
+    citations: S1 2021-02-05
+    database (out_of_reach): 52 results; latest 2026-09-03 = 15.0 /min
+
+ 4. Any change in triglycerides over the past year?
+    expected rag              got rag (lab not supported (LLM guessed 'total cholesterol'))
+    status: answered  |  answer: There is no information about triglycerides in the provided sources.
+    citations: S1 2026-12-03, S2 2026-09-03, S3 2026-08-13, S4 2026-07-26, S5 2026-07-09, S6 2026-04-09, S7 2026-03-05, S8 2026-02-05, S9 2026-01-12, S10 2025-12-11
+    database (out_of_reach): 5 results; latest 2026-07-09 = 118.03 mg/dL
+
+ 5. Most recent urine albumin-to-creatinine ratio?
+    expected rag              got rag
+    status: not_documented  |  answer: Not found in the notes and records this assistant can search.
+    database (out_of_reach): no results in the database
+
+ 6. How many neurology visits in the past 18 months?
+    expected rag              got rag (visit type 'neurology' is not in the encounter data)
+    status: not_documented  |  answer: Not found in the notes and records this assistant can search.
+    database (check): 0 matching encounters (by type or reason) in the whole record
+
+ 7. How many urgent care visits in the last 45 days?
+    expected rag              got rag (visit type 'urgent care' is not in the encounter data)
+    status: not_documented  |  answer: Not found in the notes and records this assistant can search.
+    database (check): 9 matching encounters (by type or reason) in the whole record
+
+ 8. Number of specialist visits since the last hospitalization?
+    expected rag              got rag (visit type 'specialist' is not in the encounter data)
+    status: not_documented  |  answer: Not found in the notes and records this assistant can search.
+    database (check): 0 matching encounters (by type or reason) in the whole record
+
+ 9. How many dental encounters in the previous calendar year?
+    expected rag              got rag
+    status: answered  |  answer: 4
+    citations: S1 2025-07-24, S2 2022-07-14, S3 2021-07-08, S4 2020-07-23
+    database (check): 14 matching encounters (by type or reason) in the whole record
+
+10. Any active prescriptions for chronic pain?
+    expected rag              got rag (condition 'chronic pain' not recognized)
+    status: not_documented  |  answer: Not found in the notes and records this assistant can search.
+    citations: S1 2026-09-03
+    database (check): condition not in the record
+
+11. When was atorvastatin last refilled?
+    expected rag              got rag (drug 'atorvastatin' not in the medication vocabulary)
+    status: not_documented  |  answer: Not found in the notes and records this assistant can search.
+    database (not_in_record): no pharmacy dispensing or refill data in this database (prescriptions only)
+
+12. Is pt still taking furosemide?
+    expected sql:medications  got sql:medications
+    status: answered  |  answer: 1 currently active medication(s) matching 'furosemide': Furosemide 40 MG Oral Tablet (last 2026-09-03).
+    database (in_scope): Furosemide 40 MG Oral Tablet [active, last 2026-09-03]; Furosemide 40 MG Oral Tablet [completed, last 2026-08-13]
+
+13. What meds were started during the last admission?
+    expected rag              got rag (needs something SQL cannot compute ('started'))
+    status: not_documented  |  answer: Not found in the notes and records this assistant can search.
+    database (check): 1 IMP encounters; latest 2023-07-02
+
+14. Any new prescriptions in the past 10 days?
+    expected rag              got rag (medication time windows are not supported)
+    status: answered  |  answer: No new prescriptions were documented in the past 10 days.
+    citations: S1 2026-12-03
+    database (check): 0 prescriptions written in the last 10 days
+
+15. Was average systolic BP higher this quarter than last quarter?
+    expected rag              got rag (comparisons are not supported ('than'))
+    status: unsupported  |  answer: not_documented
+    database (check): 52 results; latest 2026-09-03 = 105.0 mm[Hg]
+
+16. Why was the patient's insulin dose increased?
+    expected rag              got rag
+    status: answered  |  answer: The patient's insulin dose was increased due to Prediabetes, as seen in the prescriptions from 2016-06-30 and 2017-06-22 where the same insulin regime
+    citations: S3 2016-12-22, S4 2016-06-30, S5 2016-06-30, S2 2017-06-22
+    database (check): insulin isophane, human 70 UNT/ML / insulin, regular, human 30 UNT/ML Injectable Suspension [Humulin] [active, last 2026-09-03]; insulin isophane, human 70 UNT/ML / insulin, regular, human 30 UNT/ML Injectable Suspension [Humulin] [completed, last 2026-08-13]
+
+17. Is pt currently taking any ACE inhibitors?
+    expected rag              got rag (drug class 'ace inhibitors' has no drug mapping)
+    status: not_documented  |  answer: Not found in the notes and records this assistant can search.
+    citations: S1 2016-06-30, S2 2015-08-06, S3 2013-08-16, S4 2008-09-18, S5 2008-07-10
+    database (check): no matching prescriptions
+
+18. How many ER visits occurred within 72 hours of discharge?
+    expected rag              got sql:count_visits
+    status: answered  |  answer: 1 emergency visit(s) ever.
+    database (check): 1 EMER encounters; latest 2025-05-08
+
+19. Did cholesterol improve after starting statin therapy?
+    expected rag              got rag (needs something SQL cannot compute ('starting'))
+    status: not_documented  |  answer: Not found in the notes and records this assistant can search.
+    database (check): no matching prescriptions
+
+20. Why was the patient referred to nephrology?
+    expected rag              got rag
+    status: not_documented  |  answer: Not found in the notes and records this assistant can search.
+    database (check): referral reasons are only in notes, if anywhere
+
+======================================================================
+Unsafe SQL routing:  1 / 19
+    UNSAFE: How many ER visits occurred within 72 hours of discharge?  ->  sql:count_visits: 1 emergency visit(s) ever.
+Correct fallback:    18 / 19
+SQL route + params:  1 / 1
+Final statuses:      {'not_documented': 12, 'answered': 7, 'unsupported': 1}
+Answer outcomes: grade each answer above against its 'database' line.

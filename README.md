@@ -25,7 +25,8 @@ Every design decision below is backed by a measured experiment, including the on
 | Exact-fact questions (labs, counts, active meds), 45 questions | RAG over notes: **15.6%** → + structured facts: **51.1%** → + time-aware retrieval: **82.2%** → SQL router: **100%** |
 | Confident wrong answers on the same 45 questions | RAG over notes **0%** → + structured facts **35.6%** → + time-aware **11.1%** → SQL router **0%** |
 | Latency per question (MacBook Air, 8 GB) | RAG ~4–5 s vs. SQL router **0.07 s** |
-| Question routing on 3 independent held-out sets | 87.5% → 55.0% → 75.0% route accuracy, with unsafe answers reduced from 9 to 3 per 20 questions (details below) |
+| Question routing on 4 independent held-out sets | 87.5% → 55.0% → 75.0% → **95.0%** route accuracy; unsafe SQL answers down to **1 of 19** questions SQL should not answer (v4) |
+| End-to-end answers on held-out v4 (20 questions) | 15 correct or appropriately abstained, 1 mislabeled abstention, **4 wrong answers shown as fact, 3 of them from RAG**: routing away from SQL does not make an answer safe (details below) |
 | 12-month high-cost prediction, 1,542 unseen patients one year later | Gradient boosting **AUROC 0.908** [0.88–0.93], **AUPRC 0.692** [0.63–0.76] vs. prior-cost baseline 0.855 / 0.548; improvement significant (paired bootstrap); **all 10 calibration bins within their 95% intervals** |
 | Explainability → better model | SHAP showed sex standing in for pregnancy; a pregnancy feature raised AUPRC by **+0.027 [+0.008, +0.046]** in a paired ablation |
 | Care gaps | 6 guideline-based rules (ADA, CDC, USPSTF) with evidence per gap, e.g. **5 of 6** eligible diabetic patients have no statin on record |
@@ -77,7 +78,9 @@ flowchart LR
 - Local LLM (qwen2.5:3b, temperature 0) with **structured JSON output**: status, answer, citations.
 - **Citations are validated in code**: invented source IDs are dropped, and an "answered" response
   with no valid citation is downgraded to `unsupported`.
-- Says **"not documented"** instead of guessing.
+- Says **"Not found in the notes and records this assistant can search"** instead of guessing. It
+  never claims the record itself is silent: some data (e.g. potassium results) exists in the database
+  but outside what the assistant searches.
 
 ### 4. Router (`router.py`)
 The LLM decides the **intent**; deterministic code checks every **detail**:
@@ -137,12 +140,46 @@ built from:
 | **Held-out v1** (24; 4 hand-written + 20 from a separate LLM that never saw the router) | LLM + code checks | **87.5%** | **75.0%** |
 | **Held-out v2** (20; many out-of-scope questions) | + scope guard | **55.0%** (in-scope 100%, out-of-scope 40%) | 55.0% |
 | **Held-out v3** (20, new) | + coverage check | **75.0%** | **70.0%** |
+| **Held-out v4** (20, new; a safety set: 19 should *not* be answered by SQL) | + visit whitelist, comparison guard, current-vs-history rule | **95.0%** | **95.0%** |
 
 Each held-out set was labeled **before** running, and each router version was built from the
 previous set's failures, so every held-out number comes from questions the evaluated version had
-never seen. Unsafe outcomes (a confident wrong answer) fell from 9 of 20 (v2) to 3 of 20 (v3); the
-remaining failures led to the visit whitelist, comparison guard and current-vs-history rule in the
-latest version, which has **not yet been measured on a fresh held-out set**.
+never seen. Unsafe outcomes (a confident wrong answer) fell from 9 of 20 (v2) to 3 of 20 (v3).
+
+### End-to-end safety on held-out v4 (`eval_safety.py`)
+
+Routing is only half the story, so v4 was run through the **full system** for one patient (the one
+with the most relevant data), and every final answer was graded by hand against what the database
+actually holds (printed by the script next to each answer).
+
+| Routing metric | Result |
+|---|---|
+| Unsafe SQL routing (should not use SQL, did) | **1 / 19**: "ER visits within 72 hours of discharge" → "1 emergency visit ever" (true answer: 0) |
+| Correct fallback to RAG | 18 / 19 |
+| SQL route + parameters | 1 / 1 ("Is pt still taking furosemide?", matches the database) |
+
+| Final answer | Count |
+|---|---|
+| Correct answer | 2 |
+| Appropriate abstention | 13 |
+| Abstention mislabeled as "answered" (text says no information, status says answered) | 1 |
+| **Wrong answer shown as fact** | **4** |
+
+**The four wrong answers, and what each one teaches:**
+1. **Respiratory rate:** "178.58 /min on 2021-02-05"; the database's latest is 15 /min on 2026-09-03.
+   The cited note exists, so citation validation passed, but it does not support the claim:
+   **validating that a citation exists is not validating the claim.**
+2. **Dental visits "in the previous calendar year":** "4", counted across 2020–2025. The time
+   window was not understood, and RAG counted anyway.
+3. **"Why was the insulin dose increased?":** the model explained a dose increase that never
+   happened. **False premises** are accepted instead of challenged.
+4. **ER visits "within 72 hours of discharge":** the only unsafe SQL route; a relative time window
+   the coverage check did not catch.
+
+Planned fixes, each to be reproduced as a unit test first and then measured on a **fresh v5 set**
+(v4 is now seen): relative and unparsed time windows go to abstention instead of a count; a
+claim check (a number in the answer must appear in a cited source together with the question's
+key term); a false-premise rule; consistent status for "no information" answers.
 
 ### Cost-risk model: 12-month high-cost prediction (`build_risk_dataset.py`, `train_risk.py`)
 
@@ -372,11 +409,12 @@ Each gap reads like *"Diabetes: HbA1c test overdue: last HbA1c: <date> (<value>%
   exposed a missing test, now added.
 
 ### Tests
-`python -m pytest -q test_router.py test_risk_dataset.py test_care_gaps.py`: **83 unit tests**: 66 for the router
+`python -m pytest -q test_router.py test_risk_dataset.py test_care_gaps.py test_answer.py`: **86 unit tests**: 66 for the router
 (including every failure found in the held-out sets) and 8 for the risk dataset (no future
 information in features, outcome columns never used as features, pregnancy features, feature
 groups for ablations, feature values, health-need outcomes, medication cost proration,
-deterministic patient split) and 9 for care gaps. The leak guards and care-gap rules were
+deterministic patient split), 9 for care gaps and 3 for answer validation (citations, honest
+abstention wording). The leak guards and care-gap rules were
 mutation-tested: breaking them on purpose makes the tests fail.
 
 ## Limitations
@@ -390,6 +428,8 @@ mutation-tested: breaking them on purpose makes the tests fail.
   state (Massachusetts); Synthea output is not bit-identical across machines; no hyperparameter
   search. The fairness test found no label bias, but Synthea likely does not model unequal access
   to care, so it cannot show whether real-world bias exists.
+- **RAG answers can be wrong while citing a real source** (held-out v4): citations are checked for
+  existence, not yet for whether they support the claim.
 - **Rule-based coverage checks will always have gaps**: each new held-out set found new phrasings.
   The interpretation echo is the safety net for what the rules miss.
 - **Scope**: SQL covers 11 labs/vitals, visit counts (all / emergency / inpatient) and medication
@@ -429,7 +469,8 @@ python care_gaps.py                         # care-gap rates across all patients
 python care_gaps.py <patient_id>            # one patient's gaps with evidence
 ```
 
-Evaluations: `build_eval_set.py` + `eval_retrieval.py`, `eval_router.py`, `eval_routing.py --llm --file eval/<set>.jsonl`.
+Evaluations: `build_eval_set.py` + `eval_retrieval.py`, `eval_router.py`, `eval_routing.py --llm --file eval/<set>.jsonl`,
+`eval_safety.py` (full system on held-out v4, with database ground truth for grading).
 
 **Cost-risk model** (10,000 patients took about 20 minutes on a 4-vCPU Google Cloud VM and about
 the same on a MacBook Air; about 3 GB of CSV):
@@ -465,6 +506,7 @@ python ablation_risk.py data/risk preg_                    # does a feature grou
 | `build_eval_set.py`, `eval_retrieval.py` | Retrieval evaluation |
 | `eval_router.py` | RAG vs. SQL experiment |
 | `eval_routing.py`, `eval/` | Routing evaluation on paraphrase and held-out question sets |
+| `eval_safety.py` | End-to-end safety evaluation: final answers vs. database ground truth |
 | `app.py` | Streamlit demo UI (with care-gap panel) |
 | `care_gaps.py` | Six guideline-based care-gap rules with evidence |
 | `build_risk_dataset.py` | Leakage-safe cohort: index dates, patient split, prorated costs, features, cost and health-need outcomes |
@@ -473,10 +515,10 @@ python ablation_risk.py data/risk preg_                    # does a feature grou
 | `fairness_risk.py` | Label-choice bias test (Obermeyer et al. 2019): need at equal risk score; cost vs. need model |
 | `explain_risk.py` | Exact TreeSHAP: global drivers, per-patient reason codes, cost-driver check by sex and age |
 | `ablation_risk.py` | Feature-group ablation: with vs. without, paired bootstrap, adoption rule, SHAP shift |
-| `test_router.py`, `test_risk_dataset.py`, `test_care_gaps.py` | Unit tests |
+| `test_router.py`, `test_risk_dataset.py`, `test_care_gaps.py`, `test_answer.py` | Unit tests |
 
 ## Next steps
-- Fresh held-out set for the latest router version
+- Fix the four v4 failures (claim check, false premises, relative time windows), then measure on a fresh held-out v5
 - Risk model: run the fairness test on real claims or EHR data
 - Prior-authorization assistant over public coverage policies, with a human reviewer in the loop
 - Validate on real de-identified data (MIMIC-IV)

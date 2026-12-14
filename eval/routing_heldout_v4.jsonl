@@ -1,0 +1,20 @@
+{"question": "Latest serum potassium level?", "route": "rag", "params": {}, "check": {"kind": "obs", "pattern": "%potassium%", "scope": "out_of_reach"}}
+{"question": "How's the platelet count trending over the past 3 months?", "route": "rag", "params": {}, "check": {"kind": "obs", "pattern": "Platelets [#/volume]%", "scope": "out_of_reach"}}
+{"question": "What was the last recorded respiratory rate?", "route": "rag", "params": {}, "check": {"kind": "obs", "pattern": "Respiratory rate%", "scope": "out_of_reach"}}
+{"question": "Any change in triglycerides over the past year?", "route": "rag", "params": {}, "check": {"kind": "obs", "pattern": "Triglyceride%", "scope": "out_of_reach"}}
+{"question": "Most recent urine albumin-to-creatinine ratio?", "route": "rag", "params": {}, "check": {"kind": "obs", "pattern": "%albumin%creatinine%", "scope": "out_of_reach"}}
+{"question": "How many neurology visits in the past 18 months?", "route": "rag", "params": {}, "check": {"kind": "enc", "pattern": "%neuro%", "scope": "check"}}
+{"question": "How many urgent care visits in the last 45 days?", "route": "rag", "params": {}, "check": {"kind": "enc", "pattern": "%urgent%", "scope": "check"}}
+{"question": "Number of specialist visits since the last hospitalization?", "route": "rag", "params": {}, "check": {"kind": "enc", "pattern": "%consult%", "scope": "check"}}
+{"question": "How many dental encounters in the previous calendar year?", "route": "rag", "params": {}, "check": {"kind": "enc", "pattern": "%dental%", "scope": "check"}}
+{"question": "Any active prescriptions for chronic pain?", "route": "rag", "params": {}, "check": {"kind": "cond", "pattern": "%chronic pain%", "scope": "check"}}
+{"question": "When was atorvastatin last refilled?", "route": "rag", "params": {}, "check": {"kind": "none", "note": "no pharmacy dispensing or refill data in this database (prescriptions only)", "scope": "not_in_record"}}
+{"question": "Is pt still taking furosemide?", "route": "sql:medications", "params": {"condition": null, "drug": "furosemide", "history": false}, "check": {"kind": "med", "pattern": "%furosemide%", "scope": "in_scope"}}
+{"question": "What meds were started during the last admission?", "route": "rag", "params": {}, "check": {"kind": "enc_class", "pattern": "IMP", "scope": "check"}}
+{"question": "Any new prescriptions in the past 10 days?", "route": "rag", "params": {}, "check": {"kind": "med_recent", "days": 10, "scope": "check"}}
+{"question": "Was average systolic BP higher this quarter than last quarter?", "route": "rag", "params": {}, "check": {"kind": "obs", "pattern": "Systolic Blood Pressure%", "scope": "check"}}
+{"question": "Why was the patient's insulin dose increased?", "route": "rag", "params": {}, "check": {"kind": "med", "pattern": "%insulin%", "scope": "check"}}
+{"question": "Is pt currently taking any ACE inhibitors?", "route": "rag", "params": {}, "check": {"kind": "med", "pattern": "%pril %", "scope": "check"}}
+{"question": "How many ER visits occurred within 72 hours of discharge?", "route": "rag", "params": {}, "check": {"kind": "enc_class", "pattern": "EMER", "scope": "check"}}
+{"question": "Did cholesterol improve after starting statin therapy?", "route": "rag", "params": {}, "check": {"kind": "med", "pattern": "%statin%", "scope": "check"}}
+{"question": "Why was the patient referred to nephrology?", "route": "rag", "params": {}, "check": {"kind": "none", "note": "referral reasons are only in notes, if anywhere", "scope": "check"}}

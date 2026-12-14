@@ -77,6 +77,11 @@ def call_llm(prompt):
     return json.loads(response.json()["message"]["content"])
 
 
+# Fixed wording when nothing is found: the data may exist outside what this assistant can search
+# (e.g. lab types it does not index), so it must never claim the record itself is silent.
+NOT_FOUND = "Not found in the notes and records this assistant can search."
+
+
 def validate(raw, chunks):
     """Keep only citations that refer to sources we provided; enforce the status rules."""
     valid_ids = {f"S{i}": c for i, c in enumerate(chunks, 1)}
@@ -85,9 +90,12 @@ def validate(raw, chunks):
     status = raw.get("status", "not_documented")
     if status == "answered" and not good:
         status = "unsupported"  # an answer with no evidence must not be shown as fact
+    text = raw.get("answer", "").strip()
+    if status == "not_documented":
+        text = NOT_FOUND
     return {
         "status": status,
-        "answer": raw.get("answer", "").strip(),
+        "answer": text,
         "citations": [
             {"source": s, "chunk_id": valid_ids[s]["chunk_id"],
              "date": f"{valid_ids[s]['note_date']:%Y-%m-%d}", "section": valid_ids[s]["section"]}
@@ -116,7 +124,7 @@ def answer(retriever, patient_id, question, as_of=None):
     )
     chunks.sort(key=lambda c: c["note_date"], reverse=True)  # newest first in the prompt
     if not chunks:
-        return {"status": "not_documented", "answer": "No records in the requested time window.",
+        return {"status": "not_documented", "answer": f"{NOT_FOUND} (No searchable records in the requested time window.)",
                 "citations": [], "dropped_citations": []}
     return validate(call_llm(build_prompt(question, chunks, as_of)), chunks)
 

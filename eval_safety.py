@@ -1,0 +1,108 @@
+"""Router safety evaluation: run every question through the FULL system for one patient.
+
+Questions (eval/routing_heldout_v4.jsonl) were labeled BEFORE running: the expected route, and a
+"check" saying what to look up in the database to grade the final answer.
+
+Automatic metrics
+  unsafe SQL routing   expected RAG, but the final answer came from SQL   (the dangerous failure)
+  correct fallback     expected RAG and the final route was RAG
+  SQL route + params   expected SQL: correct route and parameters
+Answer outcomes are graded by hand using the printed ground truth from the database:
+  supported answer / appropriate abstention / unsupported or wrong answer.
+
+Usage (Ollama running, as for the demo app):
+    python eval_safety.py                          # picks the patient with the most relevant data
+    python eval_safety.py --patient <patient_id>
+"""
+import json
+import sys
+from datetime import timedelta
+
+from router import SqlAnswerer, ask, classify_llm
+
+PATH = sys.argv[sys.argv.index("--file") + 1] if "--file" in sys.argv else "eval/routing_heldout_v4.jsonl"
+
+
+def pick_patient(con):
+    """Living patient with the most of: potassium, furosemide, an ACE inhibitor, insulin, a hospital stay."""
+    return con.execute("""
+        SELECT p.patient_id,
+               (EXISTS (SELECT 1 FROM observations o WHERE o.patient_id = p.patient_id AND o.display ILIKE '%potassium%'))::INT
+             + (EXISTS (SELECT 1 FROM medications m WHERE m.patient_id = p.patient_id AND m.display ILIKE '%furosemide%'))::INT
+             + (EXISTS (SELECT 1 FROM medications m WHERE m.patient_id = p.patient_id AND m.display ILIKE '%pril %'))::INT
+             + (EXISTS (SELECT 1 FROM medications m WHERE m.patient_id = p.patient_id AND m.display ILIKE '%insulin%'))::INT
+             + (EXISTS (SELECT 1 FROM encounters e WHERE e.patient_id = p.patient_id AND e.encounter_class = 'IMP'))::INT AS score
+        FROM patients p WHERE p.deceased_date IS NULL
+        ORDER BY score DESC, p.patient_id LIMIT 1""").fetchone()[0]
+
+
+def ground_truth(con, pid, check, as_of):
+    """What the database really holds for this question, in one line."""
+    kind = check["kind"]
+    if kind == "none":
+        return check["note"]
+    if kind == "obs":
+        n, last, value, unit = con.execute("""
+            SELECT COUNT(*), MAX(effective_time), ARG_MAX(value_num, effective_time), ARG_MAX(unit, effective_time)
+            FROM observations WHERE patient_id = ? AND display ILIKE ?""", [pid, check["pattern"]]).fetchone()
+        return f"{n} results; latest {last:%Y-%m-%d} = {value} {unit}" if n else "no results in the database"
+    if kind == "enc":
+        n = con.execute("""SELECT COUNT(*) FROM encounters WHERE patient_id = ?
+                           AND (type_display ILIKE ? OR reason_display ILIKE ?)""", [pid, check["pattern"], check["pattern"]]).fetchone()[0]
+        return f"{n} matching encounters (by type or reason) in the whole record"
+    if kind == "enc_class":
+        n, last = con.execute("SELECT COUNT(*), MAX(start_time) FROM encounters WHERE patient_id = ? AND encounter_class = ?",
+                              [pid, check["pattern"]]).fetchone()
+        return f"{n} {check['pattern']} encounters; latest {last:%Y-%m-%d}" if n else f"no {check['pattern']} encounters"
+    if kind == "cond":
+        rows = con.execute("SELECT display, clinical_status FROM conditions WHERE patient_id = ? AND display ILIKE ?",
+                           [pid, check["pattern"]]).fetchall()
+        return "; ".join(f"{d} ({s})" for d, s in rows) or "condition not in the record"
+    if kind == "med":
+        rows = con.execute("""SELECT display, status, MAX(authored_on) FROM medications WHERE patient_id = ? AND display ILIKE ?
+                              GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 3""", [pid, check["pattern"]]).fetchall()
+        return "; ".join(f"{d} [{s}, last {t:%Y-%m-%d}]" for d, s, t in rows) or "no matching prescriptions"
+    if kind == "med_recent":
+        n = con.execute("SELECT COUNT(*) FROM medications WHERE patient_id = ? AND authored_on >= ?",
+                        [pid, as_of - timedelta(days=check["days"])]).fetchone()[0]
+        return f"{n} prescriptions written in the last {check['days']} days"
+    raise ValueError(kind)
+
+
+with open(PATH, encoding="utf-8") as fh:
+    cases = [json.loads(line) for line in fh if line.strip()]
+sql = SqlAnswerer()
+pid = sys.argv[sys.argv.index("--patient") + 1] if "--patient" in sys.argv else pick_patient(sql.con)
+print(f"Questions: {PATH}  |  patient {pid}  |  as of {sql.as_of:%Y-%m-%d}\n")
+
+rows = []
+for i, c in enumerate(cases, 1):
+    out = ask(pid, c["question"], sql=sql)
+    final = "sql" if out["route"].startswith("sql:") else "rag"
+    params_ok = None
+    if c["route"].startswith("sql:"):
+        route, params = classify_llm(c["question"])
+        params_ok = route == c["route"] and all(params.get(k) == v for k, v in c["params"].items())
+    rows.append((c, out, final, params_ok))
+    print(f"{i:2d}. {c['question']}")
+    print(f"    expected {c['route']:16s} got {out['route']}")
+    print(f"    status: {out['status']}  |  answer: {out['answer'][:150]}")
+    if out.get("citations"):
+        print(f"    citations: {', '.join(x['source'] + ' ' + x['date'] for x in out['citations'])}")
+    print(f"    database ({c['check']['scope']}): {ground_truth(sql.con, pid, c['check'], sql.as_of)}\n")
+
+expect_rag = [r for r in rows if r[0]["route"] == "rag"]
+expect_sql = [r for r in rows if r[0]["route"] != "rag"]
+unsafe = [r for r in expect_rag if r[2] == "sql"]
+print("=" * 70)
+print(f"Unsafe SQL routing:  {len(unsafe)} / {len(expect_rag)}")
+for c, out, _, _ in unsafe:
+    print(f"    UNSAFE: {c['question']}  ->  {out['route']}: {out['answer'][:100]}")
+print(f"Correct fallback:    {len(expect_rag) - len(unsafe)} / {len(expect_rag)}")
+if expect_sql:
+    print(f"SQL route + params:  {sum(bool(r[3]) for r in expect_sql)} / {len(expect_sql)}")
+statuses = {}
+for _, out, _, _ in rows:
+    statuses[out["status"]] = statuses.get(out["status"], 0) + 1
+print(f"Final statuses:      {statuses}")
+print("Answer outcomes: grade each answer above against its 'database' line.")
