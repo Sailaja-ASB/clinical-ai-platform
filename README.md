@@ -295,6 +295,21 @@ This never appeared on the single evaluation patient: testing across patients fo
 "no information" check now ignores capitalization (the mislabeled case said "Not documented").
 Both reproduced as unit tests and mutation-tested; routing on all seven question sets is unchanged.
 
+**Rerun on the fixed code** (same 300 runs, `eval/multi_patient_v7.txt`):
+
+| Metric | Before (v6 code) | After (v7 code) |
+|---|---|---|
+| Unsafe SQL routes | 0 / 210 | **0 / 210** |
+| Answers from RAG | 6 / 300 (5 wrong) | **0 / 300** |
+| Missed SQL answers | 5 / 90 | 5 / 90 (atorvastatin; fixed below, checked directly, full rerun pending) |
+
+The rerun also exposed a flaw in the new typo guard: "atorvastatin" vs. "rosuvastatin" (which is in
+the data) scores 0.75 similarity, so the real drug name was treated as a typo and the assistant
+abstained. Fix: a list of ~150 common generic names; a real drug name is never treated as a typo of
+another. Checked on a rerun patient's real records: "None" after checking all 38 prescriptions.
+Caveat: 0 RAG answers means RAG now abstains on every question in these sets, so its value here is
+safe abstention, not extra answers.
+
 ### Cost-risk model: 12-month high-cost prediction (`build_risk_dataset.py`, `train_risk.py`)
 
 **Question:** using only what is known about an adult today, will they be in the top 10% of
@@ -523,7 +538,7 @@ Each gap reads like *"Diabetes: HbA1c test overdue: last HbA1c: <date> (<value>%
   exposed a missing test, now added.
 
 ### Tests
-`python -m pytest -q test_router.py test_risk_dataset.py test_care_gaps.py test_answer.py`: **122 unit tests**: 92 for the router
+`python -m pytest -q test_router.py test_risk_dataset.py test_care_gaps.py test_answer.py`: **123 unit tests**: 93 for the router
 (including every failure found in the held-out sets, plus brand names, typos and absent drugs) and 8 for the risk dataset (no future
 information in features, outcome columns never used as features, pregnancy features, feature
 groups for ablations, feature values, health-need outcomes, medication cost proration,
@@ -635,7 +650,7 @@ python ablation_risk.py data/risk preg_                    # does a feature grou
 | `test_router.py`, `test_risk_dataset.py`, `test_care_gaps.py`, `test_answer.py` | Unit tests |
 
 ## Next steps
-- Rerun the multi-patient check on the v7 code, then a fresh held-out set; track missed answers
+- A fresh held-out set (v7) on the current code; track missed answers
   (over-abstention) next to wrong answers
 - Rerun the RAG-vs-SQL experiment, since the claim check may change RAG accuracy
 - Risk model: run the fairness test on real claims or EHR data
