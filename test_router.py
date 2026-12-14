@@ -362,3 +362,46 @@ def test_multi_patient_rag_never_answers_comparisons_or_event_windows(monkeypatc
 def test_plain_note_questions_still_reach_rag(monkeypatch):
     out = _ask_rag(monkeypatch, "What does the latest note say about shortness of breath?")
     assert out["status"] == "answered" and out["answer"] == "from notes"
+
+
+# ---- drug names that nobody in the data takes (held-out v6 safe miss), typos, brand names ---------
+@pytest.fixture
+def med_db(tmp_path):
+    import duckdb
+    path = str(tmp_path / "m.duckdb")
+    con = duckdb.connect(path)
+    con.execute("CREATE TABLE encounters (patient_id VARCHAR, start_time TIMESTAMPTZ)")
+    con.execute("INSERT INTO encounters VALUES ('p1', '2026-12-01')")
+    con.execute("""CREATE TABLE medications (med_request_id VARCHAR, patient_id VARCHAR, display VARCHAR,
+                   status VARCHAR, authored_on TIMESTAMPTZ, reason VARCHAR)""")
+    con.execute("""INSERT INTO medications VALUES
+        ('m1', 'p1', 'Simvastatin 20 MG Oral Tablet', 'active', '2026-06-01', 'Hyperlipidemia'),
+        ('m2', 'p1', 'Furosemide 40 MG Oral Tablet', 'completed', '2025-01-01', 'Heart failure'),
+        ('m3', 'p2', 'Atorvastatin 40 MG Oral Tablet', 'active', '2026-01-01', 'Hyperlipidemia')""")
+    con.close()
+    from router import SqlAnswerer
+    return SqlAnswerer(path)
+
+
+def test_drug_nobody_takes_is_a_documented_none(med_db):
+    # v6: "Is atorvastatin listed?" fell back to "cannot look up"; a real drug name absent from all
+    # records is a plain "None" for this patient, with the matching rule stated
+    out = med_db.medications("p1", None, "metformin", False)
+    assert out["status"] == "answered" and out["answer"].startswith("None.") and "spelling" in out["answer"]
+
+
+def test_drug_other_patients_take_is_a_none_for_this_patient(med_db):
+    out = med_db.medications("p1", None, "atorvastatin", False)
+    assert out["status"] == "answered" and out["answer"].startswith("None.")
+
+
+def test_typo_of_a_real_drug_is_not_a_false_none(med_db):
+    out = med_db.medications("p1", None, "simvastatn", False)
+    assert out["status"] == "fallback" and "did you mean 'simvastatin'" in out["answer"]
+
+
+def test_brand_name_is_searched_as_its_generic(med_db):
+    out = med_db.medications("p1", None, "zocor", False)
+    assert out["status"] == "answered" and "Simvastatin 20 MG" in out["answer"] and "generic name, simvastatin" in out["answer"]
+    out = med_db.medications("p1", None, "lasix", False)  # in the history, not active
+    assert "last prescribed on 2025-01-01" in out["answer"] and "furosemide" in out["answer"]

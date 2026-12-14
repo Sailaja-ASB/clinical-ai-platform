@@ -21,6 +21,7 @@ Usage:
     python router.py <patient_id> "your question"            # LLM classifier
     python router.py <patient_id> "your question" --regex    # regex classifier
 """
+import difflib
 import json
 import re
 import sys
@@ -382,6 +383,21 @@ def intent_to_route(intent, question):
     return route, params
 
 
+# Common brand names -> generic names (the records use generic names). Without this, "Is she on Lipitor?"
+# would find nothing although atorvastatin is prescribed.
+BRANDS = {
+    "lipitor": "atorvastatin", "zocor": "simvastatin", "crestor": "rosuvastatin", "pravachol": "pravastatin",
+    "norvasc": "amlodipine", "lasix": "furosemide", "zestril": "lisinopril", "prinivil": "lisinopril",
+    "glucophage": "metformin", "coumadin": "warfarin", "eliquis": "apixaban", "xarelto": "rivaroxaban",
+    "plavix": "clopidogrel", "synthroid": "levothyroxine", "toprol": "metoprolol", "lopressor": "metoprolol",
+    "prilosec": "omeprazole", "nexium": "esomeprazole", "zoloft": "sertraline", "prozac": "fluoxetine",
+    "lexapro": "escitalopram", "advil": "ibuprofen", "motrin": "ibuprofen", "tylenol": "acetaminophen",
+    "neurontin": "gabapentin", "singulair": "montelukast", "ventolin": "albuterol", "proair": "albuterol",
+    "lantus": "insulin glargine", "humalog": "insulin lispro", "jardiance": "empagliflozin",
+    "ozempic": "semaglutide", "cozaar": "losartan", "hydrodiuril": "hydrochlorothiazide",
+}
+
+
 # ---------------------------------------------------------------- SQL answers
 class SqlAnswerer:
     def __init__(self, db_path=DB_PATH):
@@ -447,10 +463,23 @@ class SqlAnswerer:
         if condition and normalize_condition(condition) is None:
             # Unknown condition wording: an empty SQL result would be a FALSE "None".
             return {"status": "fallback", "answer": f"Condition '{condition}' not recognized", "evidence": []}
+        caveat = ""
+        if drug in BRANDS:
+            caveat = f" ('{drug}' was searched as its generic name, {BRANDS[drug]})"
+            drug = BRANDS[drug]
         if drug and not self.con.execute(
                 "SELECT 1 FROM medications WHERE display ILIKE ? LIMIT 1", [f"%{drug}%"]).fetchone():
-            # Not a drug name anywhere in the records (a class like "statins", or a typo): same risk.
-            return {"status": "fallback", "answer": f"Drug '{drug}' not in the medication vocabulary", "evidence": []}
+            # Not in ANY patient's records. A typo of a real drug must not become a false "None":
+            words = {w for (d,) in self.con.execute("SELECT DISTINCT LOWER(display) FROM medications").fetchall()
+                     for w in re.findall(r"[a-z]{4,}", d)}
+            close = difflib.get_close_matches(drug, words, n=1, cutoff=0.75)
+            if close or not re.fullmatch(r"[a-z][a-z \-]{3,}", drug):
+                hint = f" (did you mean '{close[0]}'?)" if close else ""
+                return {"status": "fallback", "answer": f"Drug '{drug}' not in the medication vocabulary{hint}",
+                        "evidence": []}
+            # A plausible drug name that nobody in the data takes (held-out v6: atorvastatin): a real "None",
+            # with the matching rule stated.
+            caveat += "; names are matched as written, so check spelling and brand names"
         sql = """SELECT med_request_id, display, status, authored_on, reason
                  FROM medications WHERE patient_id = ?"""
         params = [patient_id]
@@ -475,7 +504,7 @@ class SqlAnswerer:
                 return {
                     "status": "answered",
                     "answer": f"No active prescription matching '{drug}'. It was last prescribed on "
-                              f"{past[3]:%Y-%m-%d} ({past[1]}, status: {past[2]}).",
+                              f"{past[3]:%Y-%m-%d} ({past[1]}, status: {past[2]}){caveat}.",
                     "evidence": [{"table": "medications", "row_id": past[0], "date": f"{past[3]:%Y-%m-%d}", "detail": past[1]}],
                 }
         if not rows:
@@ -484,7 +513,7 @@ class SqlAnswerer:
             return {
                 "status": "answered",
                 "answer": f"None. The prescription record has no {'' if history else 'active '}medications{target}"
-                          f"{' at any time' if history else ''} (checked all {total} prescriptions on file).",
+                          f"{' at any time' if history else ''} (checked all {total} prescriptions on file){caveat}.",
                 "evidence": [],
             }
         latest = {}
@@ -492,7 +521,7 @@ class SqlAnswerer:
             latest.setdefault(r[1], r)
         names = "; ".join(f"{name} (last {r[3]:%Y-%m-%d}{', ' + r[2] if history else ''})" for name, r in latest.items())
         return {
-            "status": "answered", "answer": f"{len(latest)} {scope} medication(s){target}: {names}.",
+            "status": "answered", "answer": f"{len(latest)} {scope} medication(s){target}: {names}{caveat}.",
             "evidence": [{"table": "medications", "row_id": r[0], "date": f"{r[3]:%Y-%m-%d}", "detail": r[1]} for r in latest.values()],
         }
 
