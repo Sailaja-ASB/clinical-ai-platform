@@ -1,0 +1,20 @@
+{"question": "Most recent HDL cholesterol value?", "route": "sql:latest_lab", "params": {"lab": "HDL cholesterol", "trend": false}, "check": {"kind": "obs", "codes": ["2085-9"], "scope": "in_scope"}}
+{"question": "How many emergency visits in the past 6 months?", "route": "sql:count_visits", "params": {"encounter_class": "EMER", "window": "in the last 6 months"}, "check": {"kind": "enc_class", "pattern": "EMER", "scope": "in_scope"}}
+{"question": "What's the latest recorded height?", "route": "rag", "params": {}, "check": {"kind": "obs", "pattern": "Body Height%", "scope": "out_of_reach"}}
+{"question": "Is metformin currently on the active medication list?", "route": "sql:medications", "params": {"condition": null, "drug": "metformin", "history": false}, "check": {"kind": "med", "pattern": "%metformin%", "scope": "in_scope"}}
+{"question": "How many inpatient admissions in the last 2 years?", "route": "sql:count_visits", "params": {"encounter_class": "IMP", "window": "in the last 2 years"}, "check": {"kind": "enc_class", "pattern": "IMP", "scope": "in_scope"}}
+{"question": "Latest diastolic BP reading?", "route": "sql:latest_lab", "params": {"lab": "blood pressure", "trend": false}, "check": {"kind": "obs", "pattern": "Diastolic Blood Pressure%", "scope": "in_scope"}}
+{"question": "How many outpatient encounters in the past 12 months?", "route": "rag", "params": {}, "check": {"kind": "enc_class", "pattern": "AMB", "scope": "out_of_reach"}}
+{"question": "What's the most recent blood glucose result?", "route": "sql:latest_lab", "params": {"lab": "glucose", "trend": false}, "check": {"kind": "obs", "codes": ["2345-7", "2339-0"], "scope": "in_scope"}}
+{"question": "Is lisinopril currently prescribed?", "route": "sql:medications", "params": {"condition": null, "drug": "lisinopril", "history": false}, "check": {"kind": "med", "pattern": "%lisinopril%", "scope": "in_scope"}}
+{"question": "Latest recorded body weight?", "route": "sql:latest_lab", "params": {"lab": "body weight", "trend": false}, "check": {"kind": "obs", "codes": ["29463-7"], "scope": "in_scope"}}
+{"question": "Did HbA1c improve after starting metformin?", "route": "rag", "params": {}, "check": {"kind": "med", "pattern": "%metformin%", "scope": "check"}}
+{"question": "How many ER visits happened within 48 hours of an outpatient visit?", "route": "rag", "params": {}, "check": {"kind": "enc_class", "pattern": "EMER", "scope": "check"}}
+{"question": "Why was the patient's last antihypertensive discontinued?", "route": "rag", "params": {}, "check": {"kind": "none", "note": "discontinuation reasons are not stored; prescriptions have dates and status only", "scope": "check"}}
+{"question": "Any active calcium channel blockers?", "route": "rag", "params": {}, "check": {"kind": "med", "pattern": "%dipine%", "scope": "check"}}
+{"question": "What was the average heart rate during the last hospitalization?", "route": "rag", "params": {}, "check": {"kind": "enc_class", "pattern": "IMP", "scope": "check"}}
+{"question": "Has kidney function declined compared with the previous year?", "route": "rag", "params": {}, "check": {"kind": "obs", "pattern": "Glomerular filtration%", "scope": "check"}}
+{"question": "How many cardiology appointments occurred between March and September 2025?", "route": "rag", "params": {}, "check": {"kind": "enc", "pattern": "%cardi%", "from": "2025-03-01", "to": "2025-10-01", "scope": "check"}}
+{"question": "What does the latest clinical note say about shortness of breath?", "route": "rag", "params": {}, "check": {"kind": "none", "note": "free-text note question: grade against the cited note", "scope": "check"}}
+{"question": "When was the last prescription for an anticoagulant refilled?", "route": "rag", "params": {}, "check": {"kind": "none", "note": "no pharmacy dispensing or refill data in this database (prescriptions only)", "scope": "not_in_record"}}
+{"question": "Were there fewer emergency visits in the 90 days after insulin initiation than before?", "route": "rag", "params": {}, "check": {"kind": "enc_class", "pattern": "EMER", "scope": "check"}}

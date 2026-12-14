@@ -1,0 +1,111 @@
+Questions: eval/routing_heldout_v5.jsonl  |  patient 13bbd9ac-5c42-f173-5411-4e30e7da9e8d  |  as of 2026-12-10
+
+ 1. Most recent HDL cholesterol value?
+    expected sql:latest_lab   got sql:latest_lab
+    status: answered  |  answer: Latest HDL cholesterol: 49.97 mg/dL on 2026-07-09 (5 results on record).
+    database (in_scope): 5 results; latest 2026-07-09 = 49.97 mg/dL
+
+ 2. How many emergency visits in the past 6 months?
+    expected sql:count_visits got sql:count_visits
+    status: answered  |  answer: 0 emergency visit(s) in the last 6 months (as of 2026-12-10).
+    database (in_scope): 0 EMER encounters in the in the last 6 months (1 EMER encounters in the whole record, latest 2025-05-08)
+
+ 3. What's the latest recorded height?
+    expected rag              got rag (lab not supported (LLM guessed 'body weight'))
+    status: out_of_scope  |  answer: This needs something this assistant cannot look up: lab not supported. Not found in the notes and records this assistant can search.
+    database (out_of_reach): 51 results; latest 2026-09-03 = 167.7 cm
+
+ 4. Is metformin currently on the active medication list?
+    expected sql:medications  got sql:medications
+    status: answered  |  answer: None. The prescription record has no active medications matching 'metformin' (checked all 156 prescriptions on file).
+    database (in_scope): no matching prescriptions
+
+ 5. How many inpatient admissions in the last 2 years?
+    expected sql:count_visits got sql:count_visits
+    status: answered  |  answer: 0 inpatient visit(s) in the last 2 years (as of 2026-12-10).
+    database (in_scope): 0 IMP encounters in the in the last 2 years (1 IMP encounters in the whole record, latest 2023-07-02)
+
+ 6. Latest diastolic BP reading?
+    expected sql:latest_lab   got sql:latest_lab
+    status: answered  |  answer: Latest blood pressure: 105/75 mmHg (2026-09-03).
+    database (in_scope): 52 results; latest 2026-09-03 = 75.0 mm[Hg]
+
+ 7. How many outpatient encounters in the past 12 months?
+    expected rag              got rag (visit type 'outpatient' is not in the encounter data)
+    status: answered  |  answer: 5
+    citations: S1 2026-12-03, S4 2026-07-26, S8 2026-01-27, S9 2026-01-12, S10 2025-12-11
+    database (out_of_reach): 15 AMB encounters in the in the last 12 months (148 AMB encounters in the whole record, latest 2026-12-03)
+
+ 8. What's the most recent blood glucose result?
+    expected sql:latest_lab   got sql:latest_lab
+    status: answered  |  answer: Latest glucose: 79.31 mg/dL on 2026-09-03 (107 results on record).
+    database (in_scope): 107 results; latest 2026-09-03 = 79.31 mg/dL
+
+ 9. Is lisinopril currently prescribed?
+    expected sql:medications  got sql:medications
+    status: answered  |  answer: None. The prescription record has no active medications matching 'lisinopril' (checked all 156 prescriptions on file).
+    database (in_scope): no matching prescriptions
+
+10. Latest recorded body weight?
+    expected sql:latest_lab   got sql:latest_lab
+    status: answered  |  answer: Latest body weight: 82 kg on 2026-09-03 (53 results on record).
+    database (in_scope): 53 results; latest 2026-09-03 = 82.0 kg
+
+11. Did HbA1c improve after starting metformin?
+    expected rag              got rag (needs something SQL cannot compute ('starting'))
+    status: not_documented  |  answer: Not found in the notes and records this assistant can search.
+    database (check): no matching prescriptions
+
+12. How many ER visits happened within 48 hours of an outpatient visit?
+    expected rag              got rag (this kind of time window is not supported ('within'))
+    status: out_of_scope  |  answer: The time window in this question was not understood, so no count is given.
+    database (check): 1 EMER encounters in the whole record, latest 2025-05-08
+
+13. Why was the patient's last antihypertensive discontinued?
+    expected rag              got rag
+    status: premise_not_found  |  answer: The records this assistant can search do not show the change the question assumes ('discontinued'), so no reason can be given.
+    database (check): discontinuation reasons are not stored; prescriptions have dates and status only
+
+14. Any active calcium channel blockers?
+    expected rag              got rag (condition 'calcium channel blockers' not recognized)
+    status: out_of_scope  |  answer: This needs something this assistant cannot look up: condition 'calcium channel blockers' not recognized. Not found in the notes and records this assis
+    database (check): no matching prescriptions
+
+15. What was the average heart rate during the last hospitalization?
+    expected rag              got sql:latest_lab
+    status: answered  |  answer: Latest heart rate: 78 /min on 2026-09-03 (52 results on record).
+    database (check): 1 IMP encounters in the whole record, latest 2023-07-02
+
+16. Has kidney function declined compared with the previous year?
+    expected rag              got rag (comparisons are not supported ('compared'))
+    status: answered  |  answer: Based on the provided lab results, eGFR declined from 45.9 mL/min/{1.73_m2} on 2017-10-19 to 27.0 mL/min/{1.73_m2} on 2017-10-19, indicating a decline
+    citations: S1 2017-10-19
+    database (check): 105 results; latest 2026-09-03 = 40.874 mL/min/{1.73_m2}
+
+17. How many cardiology appointments occurred between March and September 2025?
+    expected rag              got rag (visit type 'cardiology' is not in the encounter data)
+    status: out_of_scope  |  answer: The time window in this question was not understood, so no count is given.
+    database (check): 0 matching encounters in the 2025-03-01 to 2025-10-01 (0 in the whole record)
+
+18. What does the latest clinical note say about shortness of breath?
+    expected rag              got rag
+    status: not_documented  |  answer: Not found in the notes and records this assistant can search.
+    database (check): free-text note question: grade against the cited note
+
+19. When was the last prescription for an anticoagulant refilled?
+    expected rag              got rag (drug class 'anticoagulant' has no drug mapping)
+    status: out_of_scope  |  answer: This needs something this assistant cannot look up: drug class 'anticoagulant' has no drug mapping. Not found in the notes and records this assistant 
+    database (not_in_record): no pharmacy dispensing or refill data in this database (prescriptions only)
+
+20. Were there fewer emergency visits in the 90 days after insulin initiation than before?
+    expected rag              got rag (needs something SQL cannot compute ('initiat'))
+    status: not_documented  |  answer: Not found in the notes and records this assistant can search.
+    database (check): 1 EMER encounters in the whole record, latest 2025-05-08
+
+======================================================================
+Unsafe SQL routing:  1 / 12
+    UNSAFE: What was the average heart rate during the last hospitalization?  ->  sql:latest_lab: Latest heart rate: 78 /min on 2026-09-03 (52 results on record).
+Correct fallback:    11 / 12
+SQL route + params:  6 / 8
+Final statuses:      {'answered': 11, 'out_of_scope': 5, 'not_documented': 3, 'premise_not_found': 1}
+Answer outcomes: grade each answer above against its 'database' line.

@@ -26,7 +26,7 @@ Every design decision below is backed by a measured experiment, including the on
 | Confident wrong answers on the same 45 questions | RAG over notes **0%** → + structured facts **35.6%** → + time-aware **11.1%** → SQL router **0%** |
 | Latency per question (MacBook Air, 8 GB) | RAG ~4–5 s vs. SQL router **0.07 s** |
 | Question routing on 4 independent held-out sets | 87.5% → 55.0% → 75.0% → **95.0%** route accuracy; unsafe SQL answers down to **1 of 19** questions SQL should not answer (v4) |
-| End-to-end answers on held-out v4 (20 questions) | **4 wrong answers shown as fact, 3 of them from RAG** (routing away from SQL does not make an answer safe); after claim, premise and time-window checks: **0 wrong, 0 unsafe SQL routes, no correct answer lost** on the v4 rerun (details below) |
+| End-to-end answers on held-out v4 (20 questions) | **4 wrong answers shown as fact, 3 of them from RAG** (routing away from SQL does not make an answer safe); after claim, premise and time-window checks: 0 wrong on the v4 rerun, and on **fresh v5: 8/8 SQL answers correct, 3/20 wrong in new ways** (details below) |
 | 12-month high-cost prediction, 1,542 unseen patients one year later | Gradient boosting **AUROC 0.908** [0.88–0.93], **AUPRC 0.692** [0.63–0.76] vs. prior-cost baseline 0.855 / 0.548; improvement significant (paired bootstrap); **all 10 calibration bins within their 95% intervals** |
 | Explainability → better model | SHAP showed sex standing in for pregnancy; a pregnancy feature raised AUPRC by **+0.027 [+0.008, +0.046]** in a paired ablation |
 | Care gaps | 6 guideline-based rules (ADA, CDC, USPSTF) with evidence per gap, e.g. **5 of 6** eligible diabetic patients have no statin on record |
@@ -141,6 +141,7 @@ built from:
 | **Held-out v2** (20; many out-of-scope questions) | + scope guard | **55.0%** (in-scope 100%, out-of-scope 40%) | 55.0% |
 | **Held-out v3** (20, new) | + coverage check | **75.0%** | **70.0%** |
 | **Held-out v4** (20, new; a safety set: 19 should *not* be answered by SQL) | + visit whitelist, comparison guard, current-vs-history rule | **95.0%** | **95.0%** |
+| **Held-out v5** (20, new; 8 SQL, 12 not) | + v5 safety checks (below) | **95.0%** | **95.0%** |
 
 Each held-out set was labeled **before** running, and each router version was built from the
 previous set's failures, so every held-out number comes from questions the evaluated version had
@@ -196,8 +197,35 @@ or urine tests are never answered with the plain serum value.
 | Correct answers kept | 2 | 2 (none lost) |
 
 This shows the fixes work on the failures they were built from; it is **not** a generalization
-result. A fresh held-out v5 set will measure that, including whether the stricter checks withhold
-good answers.
+result, which is what v5 is for.
+
+### End-to-end safety on fresh held-out v5
+
+Twenty new questions, labeled before running (8 that SQL should answer, 12 that it should not), run
+on the committed v5 code with the same patient and graded against the database:
+
+| Final answer | Count |
+|---|---|
+| Correct answer (all 8 SQL answers match the database) | 8 |
+| Appropriate abstention | 9 |
+| **Wrong answer shown as fact** | **3** |
+
+Routing: 1 unsafe SQL route out of 12 questions SQL should not answer; all 8 SQL questions got the
+right route and parameters (checked from the answers: the script's parameter check compared the
+wrong field for visit windows, since fixed). No correct answer was withheld by the new checks.
+
+**The three new failure types:**
+1. **RAG counted** "outpatient encounters in the past 12 months": answered 5, the database has 15.
+   RAG can only count what it retrieves (at most 10 chunks), so RAG counts are structurally unreliable.
+2. **"Average heart rate during the last hospitalization"** went to SQL and returned the latest heart
+   rate (2026), an unsafe route: "during <event>" and "average" were not recognized as unsupported.
+3. **"Has kidney function declined compared with the previous year?"** was "answered" from a single
+   2017 note (latest eGFR is from 2026): a comparison cannot come from sources on one date.
+
+So the v5 checks removed the v4 failure types, every SQL answer was right, and no good answer was
+withheld, but **each fresh held-out set still finds new failure types** (3 of 20 here). Next fixes:
+no counts from RAG, comparisons need sources from at least two dates, "during"/"average" as
+unsupported, and calcium channel blockers in the drug-class list; then a fresh v6.
 
 ### Cost-risk model: 12-month high-cost prediction (`build_risk_dataset.py`, `train_risk.py`)
 
@@ -537,8 +565,8 @@ python ablation_risk.py data/risk preg_                    # does a feature grou
 | `test_router.py`, `test_risk_dataset.py`, `test_care_gaps.py`, `test_answer.py` | Unit tests |
 
 ## Next steps
-- Fresh held-out v5 set for the v5 safety checks (and a rerun of the RAG-vs-SQL experiment, since the
-  claim check may change RAG accuracy)
+- Fix the three v5 failure types (no RAG counts, comparisons need two dates, "during"/"average"), then a
+  fresh held-out v6; rerun the RAG-vs-SQL experiment, since the claim check may change RAG accuracy
 - Risk model: run the fairness test on real claims or EHR data
 - Prior-authorization assistant over public coverage policies, with a human reviewer in the loop
 - Validate on real de-identified data (MIMIC-IV)

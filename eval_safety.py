@@ -54,9 +54,12 @@ def ground_truth(con, pid, check, as_of, question=""):
     if kind == "none":
         return check["note"]
     if kind == "obs":
-        n, last, value, unit = con.execute("""
+        codes = check.get("codes")  # same LOINC codes as the router's lab, when given
+        n, last, value, unit = con.execute(f"""
             SELECT COUNT(*), MAX(effective_time), ARG_MAX(value_num, effective_time), ARG_MAX(unit, effective_time)
-            FROM observations WHERE patient_id = ? AND display ILIKE ?""", [pid, check["pattern"]]).fetchone()
+            FROM observations WHERE patient_id = ? AND value_num IS NOT NULL AND
+            {'loinc_code IN (SELECT UNNEST(?))' if codes else 'display ILIKE ?'}""",
+                                           [pid, codes or check["pattern"]]).fetchone()
         return f"{n} results; latest {last:%Y-%m-%d} = {value} {unit}" if n else "no results in the database"
     if kind == "enc":
         n_all = con.execute("""SELECT COUNT(*) FROM encounters WHERE patient_id = ?
@@ -71,7 +74,12 @@ def ground_truth(con, pid, check, as_of, question=""):
     if kind == "enc_class":
         n, last = con.execute("SELECT COUNT(*), MAX(start_time) FROM encounters WHERE patient_id = ? AND encounter_class = ?",
                               [pid, check["pattern"]]).fetchone()
-        return f"{n} {check['pattern']} encounters; latest {last:%Y-%m-%d}" if n else f"no {check['pattern']} encounters"
+        whole = f"{n} {check['pattern']} encounters in the whole record" + (f", latest {last:%Y-%m-%d}" if n else "")
+        if start is None:
+            return whole
+        k = con.execute("""SELECT COUNT(*) FROM encounters WHERE patient_id = ? AND encounter_class = ?
+                           AND start_time >= ? AND start_time <= ?""", [pid, check["pattern"], start, end]).fetchone()[0]
+        return f"{k} {check['pattern']} encounters in the {span} ({whole})"
     if kind == "cond":
         rows = con.execute("SELECT display, clinical_status FROM conditions WHERE patient_id = ? AND display ILIKE ?",
                            [pid, check["pattern"]]).fetchall()
@@ -101,6 +109,9 @@ for i, c in enumerate(cases, 1):
     params_ok = None
     if c["route"].startswith("sql:"):
         route, params = classify_llm(c["question"])
+        params = dict(params)
+        if route == "sql:count_visits":  # labels hold the window's label, as in eval_routing.py
+            params["window"] = parse_window(params.pop("window_text").lower(), sql.as_of)[2]
         params_ok = route == c["route"] and all(params.get(k) == v for k, v in c["params"].items())
     rows.append((c, out, final, params_ok))
     print(f"{i:2d}. {c['question']}")
