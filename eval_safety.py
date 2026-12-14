@@ -18,7 +18,8 @@ import json
 import sys
 from datetime import timedelta
 
-from router import SqlAnswerer, ask, classify_llm
+from retrieval import PatientRetriever
+from router import SqlAnswerer, ask, classify_llm, parse_window
 
 PATH = sys.argv[sys.argv.index("--file") + 1] if "--file" in sys.argv else "eval/routing_heldout_v4.jsonl"
 
@@ -36,9 +37,20 @@ def pick_patient(con):
         ORDER BY score DESC, p.patient_id LIMIT 1""").fetchone()[0]
 
 
-def ground_truth(con, pid, check, as_of):
+def window(check, question, as_of):
+    """Exact time window for grading: explicit in the check, else parsed from the question, else none."""
+    if "from" in check:
+        return check["from"], check["to"], f"{check['from']} to {check['to']}"
+    if "days" in check:
+        return as_of - timedelta(days=check["days"]), as_of, f"last {check['days']} days"
+    start, end, label = parse_window(question.lower(), as_of)
+    return (start, end, label) if start is not None else (None, None, "whole record")
+
+
+def ground_truth(con, pid, check, as_of, question=""):
     """What the database really holds for this question, in one line."""
     kind = check["kind"]
+    start, end, span = window(check, question, as_of) if kind in ("enc", "enc_class") else (None, None, "")
     if kind == "none":
         return check["note"]
     if kind == "obs":
@@ -47,9 +59,15 @@ def ground_truth(con, pid, check, as_of):
             FROM observations WHERE patient_id = ? AND display ILIKE ?""", [pid, check["pattern"]]).fetchone()
         return f"{n} results; latest {last:%Y-%m-%d} = {value} {unit}" if n else "no results in the database"
     if kind == "enc":
-        n = con.execute("""SELECT COUNT(*) FROM encounters WHERE patient_id = ?
-                           AND (type_display ILIKE ? OR reason_display ILIKE ?)""", [pid, check["pattern"], check["pattern"]]).fetchone()[0]
-        return f"{n} matching encounters (by type or reason) in the whole record"
+        n_all = con.execute("""SELECT COUNT(*) FROM encounters WHERE patient_id = ?
+                               AND (type_display ILIKE ? OR reason_display ILIKE ?)""",
+                            [pid, check["pattern"], check["pattern"]]).fetchone()[0]
+        if start is None:
+            return f"{n_all} matching encounters (by type or reason) in the whole record"
+        n = con.execute("""SELECT COUNT(*) FROM encounters WHERE patient_id = ? AND start_time >= ? AND start_time < ?
+                           AND (type_display ILIKE ? OR reason_display ILIKE ?)""",
+                        [pid, start, end, check["pattern"], check["pattern"]]).fetchone()[0]
+        return f"{n} matching encounters in the {span} ({n_all} in the whole record)"
     if kind == "enc_class":
         n, last = con.execute("SELECT COUNT(*), MAX(start_time) FROM encounters WHERE patient_id = ? AND encounter_class = ?",
                               [pid, check["pattern"]]).fetchone()
@@ -72,12 +90,13 @@ def ground_truth(con, pid, check, as_of):
 with open(PATH, encoding="utf-8") as fh:
     cases = [json.loads(line) for line in fh if line.strip()]
 sql = SqlAnswerer()
+retriever = PatientRetriever(corpus="all")  # load the embedding and reranker models once, not per question
 pid = sys.argv[sys.argv.index("--patient") + 1] if "--patient" in sys.argv else pick_patient(sql.con)
 print(f"Questions: {PATH}  |  patient {pid}  |  as of {sql.as_of:%Y-%m-%d}\n")
 
 rows = []
 for i, c in enumerate(cases, 1):
-    out = ask(pid, c["question"], sql=sql)
+    out = ask(pid, c["question"], sql=sql, retriever=retriever)
     final = "sql" if out["route"].startswith("sql:") else "rag"
     params_ok = None
     if c["route"].startswith("sql:"):
@@ -89,7 +108,7 @@ for i, c in enumerate(cases, 1):
     print(f"    status: {out['status']}  |  answer: {out['answer'][:150]}")
     if out.get("citations"):
         print(f"    citations: {', '.join(x['source'] + ' ' + x['date'] for x in out['citations'])}")
-    print(f"    database ({c['check']['scope']}): {ground_truth(sql.con, pid, c['check'], sql.as_of)}\n")
+    print(f"    database ({c['check']['scope']}): {ground_truth(sql.con, pid, c['check'], sql.as_of, c['question'])}\n")
 
 expect_rag = [r for r in rows if r[0]["route"] == "rag"]
 expect_sql = [r for r in rows if r[0]["route"] != "rag"]

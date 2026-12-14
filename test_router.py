@@ -245,3 +245,65 @@ def test_describe_states_exactly_what_was_looked_up():
     _, params = intent_to_route({**BASE_INTENT, "route": "count_visits"}, "How many PT sessions in the last 90 days?")
     rag = describe("rag", params, as_of)
     assert rag.startswith("Searched this patient's notes") and "sessions" in rag
+
+
+# ---- held-out v4 failure: relative / calendar windows must never reach SQL -----------------------
+@pytest.mark.parametrize("question", [
+    "How many ER visits occurred within 72 hours of discharge?",    # v4: answered "1 emergency visit ever"
+    "How many dental encounters in the previous calendar year?",
+    "Number of ER visits since the last hospitalization?",
+    "How many ER visits after the surgery?",
+    "Any admissions in the 48 hours before the ER visit?",
+    "How many ER visits this quarter?",
+])
+def test_relative_and_calendar_windows_go_to_rag(question):
+    from router import unsupported_reason
+    for route in ["sql:count_visits", "sql:latest_lab", "sql:medications"]:
+        assert unsupported_reason(route, question.lower()) is not None, (route, question)
+
+
+@pytest.mark.parametrize("question", [
+    "How many ER visits in the last 12 months?", "How many admissions since 2024?",
+    "Any ER visits since March?", "How many ER visits in the past 90 days?",
+])
+def test_calendar_windows_we_support_still_reach_sql(question):
+    from router import unsupported_reason
+    assert unsupported_reason("sql:count_visits", question.lower()) is None
+
+
+# ---- explicit "out of scope" instead of a generic "not found" ------------------------------------
+class _FakeSql:
+    as_of = datetime(2026, 12, 10, tzinfo=timezone.utc)
+
+
+def _ask_with(monkeypatch, reason, rag_status):
+    import answer
+    import router
+    monkeypatch.setattr(router, "classify_llm", lambda q: ("rag", {"reason": reason} if reason else {}))
+    monkeypatch.setattr(answer, "answer", lambda *a, **k: {"status": rag_status, "answer": answer.NOT_FOUND,
+                                                           "citations": [], "dropped_citations": []})
+    return router.ask("p1", "question", sql=_FakeSql(), retriever=object())
+
+
+def test_known_unsupported_data_type_is_reported_as_out_of_scope(monkeypatch):
+    out = _ask_with(monkeypatch, "lab not supported (LLM guessed 'total cholesterol')", "not_documented")
+    assert out["status"] == "out_of_scope"
+    assert out["answer"].startswith("This needs something this assistant cannot look up: lab not supported.")
+    assert "LLM guessed" not in out["answer"]
+    out = _ask_with(monkeypatch, "visit type 'neurology' is not in the encounter data", "not_documented")
+    assert out["status"] == "out_of_scope" and "neurology" in out["answer"]
+
+
+def test_out_of_scope_only_replaces_abstentions(monkeypatch):
+    # a comparison may still be answered from notes: plain "not found", not "cannot look up"
+    assert _ask_with(monkeypatch, "comparisons are not supported ('than')", "not_documented")["status"] == "not_documented"
+    assert _ask_with(monkeypatch, None, "not_documented")["status"] == "not_documented"
+    assert _ask_with(monkeypatch, "lab not supported (LLM guessed 'x')", "answered")["status"] == "answered"
+
+
+def test_ratio_and_urine_tests_are_not_the_plain_lab():
+    # held-out v4 (rule-based fallback): "urine albumin-to-creatinine ratio" was answered with serum creatinine
+    from router import unsupported_reason
+    for q in ["Most recent urine albumin-to-creatinine ratio?", "Latest urine creatinine?", "BUN/creatinine ratio?"]:
+        assert unsupported_reason("sql:latest_lab", q.lower()) is not None, q
+    assert unsupported_reason("sql:latest_lab", "latest serum creatinine?") is None

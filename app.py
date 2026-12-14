@@ -126,7 +126,7 @@ if st.button("Ask", type="primary") and question.strip():
     c3.metric("Time", f"{seconds:.2f} s")
 
     st.subheader("Answer")
-    if out["status"] in ("not_documented", "unsupported"):
+    if out["status"] in ("not_documented", "unsupported", "out_of_scope", "premise_not_found"):
         st.warning(out["answer"])
     else:
         st.success(out["answer"])

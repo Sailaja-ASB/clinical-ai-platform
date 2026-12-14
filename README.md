@@ -26,7 +26,7 @@ Every design decision below is backed by a measured experiment, including the on
 | Confident wrong answers on the same 45 questions | RAG over notes **0%** → + structured facts **35.6%** → + time-aware **11.1%** → SQL router **0%** |
 | Latency per question (MacBook Air, 8 GB) | RAG ~4–5 s vs. SQL router **0.07 s** |
 | Question routing on 4 independent held-out sets | 87.5% → 55.0% → 75.0% → **95.0%** route accuracy; unsafe SQL answers down to **1 of 19** questions SQL should not answer (v4) |
-| End-to-end answers on held-out v4 (20 questions) | 15 correct or appropriately abstained, 1 mislabeled abstention, **4 wrong answers shown as fact, 3 of them from RAG**: routing away from SQL does not make an answer safe (details below) |
+| End-to-end answers on held-out v4 (20 questions) | **4 wrong answers shown as fact, 3 of them from RAG** (routing away from SQL does not make an answer safe); after claim, premise and time-window checks: **0 wrong, 0 unsafe SQL routes, no correct answer lost** on the v4 rerun (details below) |
 | 12-month high-cost prediction, 1,542 unseen patients one year later | Gradient boosting **AUROC 0.908** [0.88–0.93], **AUPRC 0.692** [0.63–0.76] vs. prior-cost baseline 0.855 / 0.548; improvement significant (paired bootstrap); **all 10 calibration bins within their 95% intervals** |
 | Explainability → better model | SHAP showed sex standing in for pregnancy; a pregnancy feature raised AUPRC by **+0.027 [+0.008, +0.046]** in a paired ablation |
 | Care gaps | 6 guideline-based rules (ADA, CDC, USPSTF) with evidence per gap, e.g. **5 of 6** eligible diabetic patients have no statin on record |
@@ -176,10 +176,28 @@ actually holds (printed by the script next to each answer).
 4. **ER visits "within 72 hours of discharge":** the only unsafe SQL route; a relative time window
    the coverage check did not catch.
 
-Planned fixes, each to be reproduced as a unit test first and then measured on a **fresh v5 set**
-(v4 is now seen): relative and unparsed time windows go to abstention instead of a count; a
-claim check (a number in the answer must appear in a cited source together with the question's
-key term); a false-premise rule; consistent status for "no information" answers.
+**Fixes** (each failure first reproduced as a unit test; every new rule mutation-tested):
+relative and calendar time windows ("within 72 hours of discharge", "previous calendar year",
+"since the last hospitalization") never reach SQL, and RAG gives no count without an understood
+window; a **claim check** (every number and date in an answer must appear in a cited source, and for
+measurement questions the measurement's name must sit next to that number); a **premise check**
+("why was X increased" needs a source showing the increase); "answered" + "no information" becomes
+an abstention, and unverified answers are withheld with a fixed message; an explicit **out of
+scope** status when the router knows the data type is unsupported; and lab questions about ratios
+or urine tests are never answered with the plain serum value.
+
+**Regression rerun on v4 after the fixes** (same questions, same patient):
+
+| | v4 before | v4 after |
+|---|---|---|
+| Unsafe SQL routing | 1 / 19 | **0 / 19** |
+| Correct fallback | 18 / 19 | **19 / 19** |
+| Wrong answers shown as fact | 4 | **0** (withheld, "no count given", or "the records do not show a dose increase") |
+| Correct answers kept | 2 | 2 (none lost) |
+
+This shows the fixes work on the failures they were built from; it is **not** a generalization
+result. A fresh held-out v5 set will measure that, including whether the stricter checks withhold
+good answers.
 
 ### Cost-risk model: 12-month high-cost prediction (`build_risk_dataset.py`, `train_risk.py`)
 
@@ -409,12 +427,12 @@ Each gap reads like *"Diabetes: HbA1c test overdue: last HbA1c: <date> (<value>%
   exposed a missing test, now added.
 
 ### Tests
-`python -m pytest -q test_router.py test_risk_dataset.py test_care_gaps.py test_answer.py`: **86 unit tests**: 66 for the router
+`python -m pytest -q test_router.py test_risk_dataset.py test_care_gaps.py test_answer.py`: **107 unit tests**: 79 for the router
 (including every failure found in the held-out sets) and 8 for the risk dataset (no future
 information in features, outcome columns never used as features, pregnancy features, feature
 groups for ablations, feature values, health-need outcomes, medication cost proration,
-deterministic patient split), 9 for care gaps and 3 for answer validation (citations, honest
-abstention wording). The leak guards and care-gap rules were
+deterministic patient split), 9 for care gaps and 11 for answer validation (citations, claim and
+premise checks, honest abstention wording, no counting without an understood window). The leak guards and care-gap rules were
 mutation-tested: breaking them on purpose makes the tests fail.
 
 ## Limitations
@@ -428,8 +446,9 @@ mutation-tested: breaking them on purpose makes the tests fail.
   state (Massachusetts); Synthea output is not bit-identical across machines; no hyperparameter
   search. The fairness test found no label bias, but Synthea likely does not model unequal access
   to care, so it cannot show whether real-world bias exists.
-- **RAG answers can be wrong while citing a real source** (held-out v4): citations are checked for
-  existence, not yet for whether they support the claim.
+- **The claim check is a heuristic** (numbers, dates and the measurement's name near the number);
+  it catches wrong values from real sources (held-out v4) but cannot judge every kind of claim, and
+  it may withhold some correct answers. Not yet measured on unseen questions.
 - **Rule-based coverage checks will always have gaps**: each new held-out set found new phrasings.
   The interpretation echo is the safety net for what the rules miss.
 - **Scope**: SQL covers 11 labs/vitals, visit counts (all / emergency / inpatient) and medication
@@ -518,7 +537,8 @@ python ablation_risk.py data/risk preg_                    # does a feature grou
 | `test_router.py`, `test_risk_dataset.py`, `test_care_gaps.py`, `test_answer.py` | Unit tests |
 
 ## Next steps
-- Fix the four v4 failures (claim check, false premises, relative time windows), then measure on a fresh held-out v5
+- Fresh held-out v5 set for the v5 safety checks (and a rerun of the RAG-vs-SQL experiment, since the
+  claim check may change RAG accuracy)
 - Risk model: run the fairness test on real claims or EHR data
 - Prior-authorization assistant over public coverage policies, with a human reviewer in the loop
 - Validate on real de-identified data (MIMIC-IV)

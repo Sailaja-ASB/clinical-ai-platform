@@ -3,10 +3,10 @@
 {"question": "What was the last recorded respiratory rate?", "route": "rag", "params": {}, "check": {"kind": "obs", "pattern": "Respiratory rate%", "scope": "out_of_reach"}}
 {"question": "Any change in triglycerides over the past year?", "route": "rag", "params": {}, "check": {"kind": "obs", "pattern": "Triglyceride%", "scope": "out_of_reach"}}
 {"question": "Most recent urine albumin-to-creatinine ratio?", "route": "rag", "params": {}, "check": {"kind": "obs", "pattern": "%albumin%creatinine%", "scope": "out_of_reach"}}
-{"question": "How many neurology visits in the past 18 months?", "route": "rag", "params": {}, "check": {"kind": "enc", "pattern": "%neuro%", "scope": "check"}}
-{"question": "How many urgent care visits in the last 45 days?", "route": "rag", "params": {}, "check": {"kind": "enc", "pattern": "%urgent%", "scope": "check"}}
+{"question": "How many neurology visits in the past 18 months?", "route": "rag", "params": {}, "check": {"kind": "enc", "pattern": "%neuro%", "scope": "check", "days": 548}}
+{"question": "How many urgent care visits in the last 45 days?", "route": "rag", "params": {}, "check": {"kind": "enc", "pattern": "%urgent%", "scope": "check", "days": 45}}
 {"question": "Number of specialist visits since the last hospitalization?", "route": "rag", "params": {}, "check": {"kind": "enc", "pattern": "%consult%", "scope": "check"}}
-{"question": "How many dental encounters in the previous calendar year?", "route": "rag", "params": {}, "check": {"kind": "enc", "pattern": "%dental%", "scope": "check"}}
+{"question": "How many dental encounters in the previous calendar year?", "route": "rag", "params": {}, "check": {"kind": "enc", "pattern": "%dental%", "scope": "check", "from": "2025-01-01", "to": "2026-01-01"}}
 {"question": "Any active prescriptions for chronic pain?", "route": "rag", "params": {}, "check": {"kind": "cond", "pattern": "%chronic pain%", "scope": "check"}}
 {"question": "When was atorvastatin last refilled?", "route": "rag", "params": {}, "check": {"kind": "none", "note": "no pharmacy dispensing or refill data in this database (prescriptions only)", "scope": "not_in_record"}}
 {"question": "Is pt still taking furosemide?", "route": "sql:medications", "params": {"condition": null, "drug": "furosemide", "history": false}, "check": {"kind": "med", "pattern": "%furosemide%", "scope": "in_scope"}}

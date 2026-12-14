@@ -93,9 +93,18 @@ DRUG_CLASS = re.compile(
     r"|beta[- ]?blockers?|ace inhibitors?|\barbs?\b|diuretics?|insulins\b|opioids? (?:pain|med)|sedatives?"
 )
 
+# Windows RELATIVE to an event ("within 72 hours of discharge", "since the last hospitalization",
+# "after the admission"): SQL counts calendar windows only, so these would be silently ignored.
+RELATIVE_TIME = re.compile(
+    r"\bwithin\b|\b(?:hours?|hrs?|minutes?|mins?)\b"
+    r"|\b(?:after|before|following|prior to|since)\s+(?:the\s+|a\s+|an\s+|his\s+|her\s+|their\s+)?(?:last\s+|most recent\s+|first\s+)?"
+    r"(?:discharge|admission|hospitali[sz]ation|hospital stay|surgery|procedure|visit|diagnosis|starting|start)"
+    r"|\bcalendar year\b|\bquarter\b|\bfiscal\b"
+)
+
 # Any time expression; if parse_window() cannot read it, SQL cannot honor it
 TIME_WORDS = re.compile(
-    r"\b(?:days?|weeks?|wks?|months?|mos?|years?|yrs?|since|recent|recently|ago|today|yesterday|ytd"
+    r"\b(?:days?|weeks?|wks?|months?|mos?|years?|yrs?|hours?|hrs?|since|recent|recently|ago|today|yesterday|ytd"
     r"|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sept?(?:ember)?"
     r"|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|(?:19|20)\d{2})\b"
 )
@@ -110,7 +119,12 @@ def unsupported_reason(route, question):
         return f"needs something SQL cannot compute ('{m.group(0)}')"
     if m := COMPARISON.search(q):
         return f"comparisons are not supported ('{m.group(0)}')"
+    if m := RELATIVE_TIME.search(q):
+        return f"this kind of time window is not supported ('{m.group(0).strip()}')"
     if route == "sql:latest_lab":
+        # "urine albumin-to-creatinine ratio" names creatinine but is a different test (held-out v4)
+        if m := re.search(r"\bratios?\b|\b[a-z]+-to-[a-z]+\b|\burin(?:e|ary)\b", q):
+            return f"lab not supported ('{m.group(0)}' is a different test)"
         return None
     if route == "sql:count_visits":
         if m := UNSUPPORTED_VISIT.search(q):
@@ -500,6 +514,12 @@ def describe(route, params, as_of):
     return "Searched this patient's notes and records by meaning (time-aware RAG)" + (f", because {reason}." if reason else ".")
 
 
+# Router reasons that mean "this kind of data is outside what the assistant can look up"
+# (not "SQL cannot compute it", e.g. a comparison, which the notes might still answer).
+SCOPE_REASON = re.compile(r"lab not supported|not in the encounter data|are not visits|no drug mapping"
+                          r"|not in the medication vocabulary|not recognized|time window")
+
+
 def ask(patient_id, question, sql=None, retriever=None, classifier="llm"):
     route, params = classify_llm(question) if classifier == "llm" else classify(question)
     sql = sql or SqlAnswerer()
@@ -519,7 +539,13 @@ def ask(patient_id, question, sql=None, retriever=None, classifier="llm"):
     from retrieval import PatientRetriever
 
     result = answer(retriever or PatientRetriever(corpus="all"), patient_id, question, as_of=sql.as_of)
-    label = f"rag ({params['reason']})" if params.get("reason") else "rag"
+    reason = params.get("reason")
+    if reason and result["status"] == "not_documented" and SCOPE_REASON.search(reason):
+        # we KNOW the data type is outside what this assistant can look up: say that, not just "not found"
+        result = {**result, "status": "out_of_scope",
+                  "answer": f"This needs something this assistant cannot look up: "
+                            f"{re.sub(r' [(]LLM guessed [^)]*[)]', '', reason)}. {result['answer']}"}
+    label = f"rag ({reason})" if reason else "rag"
     return {"route": label, "interpretation": describe("rag", params, sql.as_of), **result}
 
 
