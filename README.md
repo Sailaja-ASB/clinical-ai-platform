@@ -223,9 +223,25 @@ wrong field for visit windows, since fixed). No correct answer was withheld by t
    2017 note (latest eGFR is from 2026): a comparison cannot come from sources on one date.
 
 So the v5 checks removed the v4 failure types, every SQL answer was right, and no good answer was
-withheld, but **each fresh held-out set still finds new failure types** (3 of 20 here). Next fixes:
-no counts from RAG, comparisons need sources from at least two dates, "during"/"average" as
-unsupported, and calcium channel blockers in the drug-class list; then a fresh v6.
+withheld, but **each fresh held-out set still finds new failure types** (3 of 20 here).
+
+**Fixes from v5** (each reproduced as a unit test, each mutation-tested): RAG never gives counts
+(counts come only from structured visit data); a comparison or change over time needs cited sources
+from at least two dates; "during <event>" and summaries (average, highest, lowest, ...) never reach
+the SQL lab route; more drug classes (calcium channel blockers, NSAIDs, PPIs, SSRIs, ...). Routing on
+all earlier question sets was unchanged except the intended v5 case.
+
+**Regression rerun on v5** (same questions, so again not a generalization result):
+
+| | v5 before | v5 after |
+|---|---|---|
+| Unsafe SQL routing | 1 / 12 | **0 / 12** |
+| Correct fallback | 11 / 12 | **12 / 12** |
+| SQL route + parameters | 8 / 8 | 8 / 8 |
+| Wrong answers shown as fact | 3 | **0** |
+| Correct answers kept | 8 | 8 (none lost) |
+
+The next measurement is a fresh held-out v6.
 
 ### Cost-risk model: 12-month high-cost prediction (`build_risk_dataset.py`, `train_risk.py`)
 
@@ -455,12 +471,13 @@ Each gap reads like *"Diabetes: HbA1c test overdue: last HbA1c: <date> (<value>%
   exposed a missing test, now added.
 
 ### Tests
-`python -m pytest -q test_router.py test_risk_dataset.py test_care_gaps.py test_answer.py`: **107 unit tests**: 79 for the router
+`python -m pytest -q test_router.py test_risk_dataset.py test_care_gaps.py test_answer.py`: **111 unit tests**: 82 for the router
 (including every failure found in the held-out sets) and 8 for the risk dataset (no future
 information in features, outcome columns never used as features, pregnancy features, feature
 groups for ablations, feature values, health-need outcomes, medication cost proration,
-deterministic patient split), 9 for care gaps and 11 for answer validation (citations, claim and
-premise checks, honest abstention wording, no counting without an understood window). The leak guards and care-gap rules were
+deterministic patient split), 9 for care gaps and 12 for answer validation (citations, claim and
+premise checks, comparisons from two dates, honest abstention wording, no counting without an
+understood window). The leak guards and care-gap rules were
 mutation-tested: breaking them on purpose makes the tests fail.
 
 ## Limitations
@@ -565,8 +582,8 @@ python ablation_risk.py data/risk preg_                    # does a feature grou
 | `test_router.py`, `test_risk_dataset.py`, `test_care_gaps.py`, `test_answer.py` | Unit tests |
 
 ## Next steps
-- Fix the three v5 failure types (no RAG counts, comparisons need two dates, "during"/"average"), then a
-  fresh held-out v6; rerun the RAG-vs-SQL experiment, since the claim check may change RAG accuracy
+- Fresh held-out v6 for the latest safety rules; rerun the RAG-vs-SQL experiment, since the claim check
+  may change RAG accuracy
 - Risk model: run the fairness test on real claims or EHR data
 - Prior-authorization assistant over public coverage policies, with a human reviewer in the loop
 - Validate on real de-identified data (MIMIC-IV)

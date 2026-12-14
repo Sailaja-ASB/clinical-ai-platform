@@ -12,6 +12,8 @@ Safety rules enforced in code, not just in the prompt:
 - Premise check: "why was X increased / started / stopped ..." needs a cited source showing that change.
 - An "answered" response whose text says there is no information is treated as an abstention.
 - Counting needs a time window the parser understood; otherwise no count is given.
+- A comparison or change over time needs cited sources from at least two different dates
+  (held-out v5: "kidney function declined" was "answered" from a single 2017 note).
 
 Usage:
     python answer.py <patient_id> "your question"
@@ -102,6 +104,8 @@ GENERIC = {"level", "levels", "value", "values", "rate", "result", "results", "r
            "latest", "recent", "recorded", "last", "most", "what", "when", "which", "show", "patient", "patients",
            "trend", "trending", "past", "over", "months", "years", "weeks", "days", "change", "current", "currently",
            "serum", "blood", "total", "average", "this", "that", "with", "from", "have", "does"}
+OVER_TIME = re.compile(r"\bthan\b|\bcompar|\bvs\.?(?=\s)|\bversus\b|\bdifference\b|\bdeclin|\bimprov|\bworsen"
+                       r"|\bchang(?:e|ed|es|ing)\b|\btrend|\bgo(?:ne|ing)? (?:up|down)\b")
 DATE = re.compile(r"\b(?:19|20)\d{2}-\d{2}-\d{2}\b")
 NUMBER = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?![\w])")
 
@@ -164,6 +168,8 @@ def validate(raw, chunks, question=None):
                     f"('{premise.group(0).split()[-1]}'), so no reason can be given.")
         elif not _claim_supported(question, text, sources):
             status = "unsupported"
+        elif OVER_TIME.search(question.lower()) and len({f"{c['note_date']:%Y-%m-%d}" for c in sources}) < 2:
+            status = "unsupported"  # a comparison cannot come from sources on a single date
     if status == "unsupported":
         text = WITHHELD
     if status == "not_documented":

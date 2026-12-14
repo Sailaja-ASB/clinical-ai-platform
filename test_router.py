@@ -307,3 +307,32 @@ def test_ratio_and_urine_tests_are_not_the_plain_lab():
     for q in ["Most recent urine albumin-to-creatinine ratio?", "Latest urine creatinine?", "BUN/creatinine ratio?"]:
         assert unsupported_reason("sql:latest_lab", q.lower()) is not None, q
     assert unsupported_reason("sql:latest_lab", "latest serum creatinine?") is None
+
+
+# ---- held-out v5 failures -------------------------------------------------------------------------
+def test_v5_summaries_and_during_event_never_reach_sql():
+    # v5: "average heart rate during the last hospitalization" returned the latest heart rate (2026)
+    from router import unsupported_reason
+    for q in ["What was the average heart rate during the last hospitalization?", "Highest glucose this year?",
+              "Lowest eGFR ever recorded?", "Mean systolic BP in the last 6 months?", "BMI during the pregnancy?"]:
+        assert unsupported_reason("sql:latest_lab", q.lower()) is not None, q
+    for q in ["Latest heart rate?", "Show the HbA1c trend", "Most recent BMI?"]:
+        assert unsupported_reason("sql:latest_lab", q.lower()) is None, q
+
+
+def test_v5_drug_classes_are_not_drug_names():
+    # v5: "Any active calcium channel blockers?" was treated as a condition name
+    from router import unsupported_reason
+    for q in ["Any active calcium channel blockers?", "Is she on an NSAID?", "Any PPIs currently?", "On any SSRIs?"]:
+        assert "drug class" in (unsupported_reason("sql:medications", q.lower()) or ""), q
+    assert unsupported_reason("sql:medications", "does she use an inhaler for her asthma?") is None
+
+
+def test_v5_rag_never_counts(monkeypatch):
+    # v5: RAG answered "5 outpatient encounters"; the record had 15
+    import answer
+    import router
+    monkeypatch.setattr(router, "classify_llm", lambda q: ("rag", {"reason": "visit type 'outpatient' is not in the encounter data"}))
+    monkeypatch.setattr(answer, "answer", lambda *a, **k: (_ for _ in ()).throw(AssertionError("RAG must not count")))
+    out = router.ask("p1", "How many outpatient encounters in the past 12 months?", sql=_FakeSql(), retriever=object())
+    assert out["status"] == "out_of_scope" and "outpatient" in out["answer"] and out["citations"] == []

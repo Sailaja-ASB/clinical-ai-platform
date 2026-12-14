@@ -102,3 +102,14 @@ def test_v4_counting_without_an_understood_window_gives_no_count():
               "How many ER visits occurred within 72 hours of discharge?"]:
         out = answer(NoSearch(), "p1", q, as_of=as_of)
         assert out["status"] == "out_of_scope" and out["answer"] == NO_WINDOW
+
+
+def test_v5_comparison_from_a_single_date_is_withheld():
+    # v5: "eGFR declined from 45.9 to 27.0", both from one 2017 note, as a year-over-year comparison
+    one_day = [chunk("eGFR 45.9 mL/min; creatinine-based eGFR repeat 27.0 mL/min", "2017-10-19")]
+    raw = {"status": "answered", "answer": "eGFR declined from 45.9 to 27.0 [S1].", "citations": ["S1"]}
+    out = validate(raw, one_day, "Has kidney function declined compared with the previous year?")
+    assert out["status"] == "unsupported" and out["answer"] == WITHHELD
+    two_dates = [chunk("eGFR 45.9 mL/min", "2025-11-02", "a"), chunk("eGFR 40.9 mL/min", "2026-09-03", "b")]
+    raw2 = {"status": "answered", "answer": "eGFR went from 45.9 to 40.9 [S1][S2].", "citations": ["S1", "S2"]}
+    assert validate(raw2, two_dates, "Has kidney function declined compared with the previous year?")["status"] == "answered"

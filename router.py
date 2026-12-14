@@ -91,16 +91,21 @@ DRUG_CLASS = re.compile(
     r"antibiotic|antiviral|antifungal|\bstatins?\b|blood thinner|anticoagulant|painkiller|pain med"
     r"|steroid|antidepressant|antihypertensive|\bvaccines?\b|\bshots?\b|\bsupplements?\b|\bvitamins?\b"
     r"|beta[- ]?blockers?|ace inhibitors?|\barbs?\b|diuretics?|insulins\b|opioids? (?:pain|med)|sedatives?"
+    r"|calcium channel blockers?|\bccbs?\b|\bnsaids?\b|anti-?platelets?|proton pump inhibitors?|\bppis?\b|\bssris?\b"
+    r"|antipsychotics?|anticonvulsants?|antihistamines?|bisphosphonates?"
 )
 
 # Windows RELATIVE to an event ("within 72 hours of discharge", "since the last hospitalization",
 # "after the admission"): SQL counts calendar windows only, so these would be silently ignored.
 RELATIVE_TIME = re.compile(
-    r"\bwithin\b|\b(?:hours?|hrs?|minutes?|mins?)\b"
+    r"\bwithin\b|\bduring\b|\b(?:hours?|hrs?|minutes?|mins?)\b"
     r"|\b(?:after|before|following|prior to|since)\s+(?:the\s+|a\s+|an\s+|his\s+|her\s+|their\s+)?(?:last\s+|most recent\s+|first\s+)?"
     r"(?:discharge|admission|hospitali[sz]ation|hospital stay|surgery|procedure|visit|diagnosis|starting|start)"
     r"|\bcalendar year\b|\bquarter\b|\bfiscal\b"
 )
+
+AGGREGATE = re.compile(r"\baverage\b|\bavg\b|\bmean\b|\bmedian\b|\bhighest\b|\blowest\b|\bmax(?:imum)?\b"
+                       r"|\bmin(?:imum)?\b|\bpeak\b|\bworst\b|\bbest\b")
 
 # Any time expression; if parse_window() cannot read it, SQL cannot honor it
 TIME_WORDS = re.compile(
@@ -122,6 +127,9 @@ def unsupported_reason(route, question):
     if m := RELATIVE_TIME.search(q):
         return f"this kind of time window is not supported ('{m.group(0).strip()}')"
     if route == "sql:latest_lab":
+        # SQL returns the latest value(s), never a summary over a period (held-out v5: "average heart rate")
+        if m := AGGREGATE.search(q):
+            return f"summaries of lab values are not supported ('{m.group(0)}')"
         # "urine albumin-to-creatinine ratio" names creatinine but is a different test (held-out v4)
         if m := re.search(r"\bratios?\b|\b[a-z]+-to-[a-z]+\b|\burin(?:e|ary)\b", q):
             return f"lab not supported ('{m.group(0)}' is a different test)"
@@ -535,8 +543,16 @@ def ask(patient_id, question, sql=None, retriever=None, classifier="llm"):
         params = {"reason": result["answer"][0].lower() + result["answer"][1:]}  # e.g. drug not in vocabulary
         route = "rag"
 
-    from answer import answer  # heavy models load only when needed
+    from answer import COUNT_Q, answer  # heavy models load only when needed
     from retrieval import PatientRetriever
+
+    if COUNT_Q.search(question.lower()):
+        # RAG can only count what it retrieves (at most 10 chunks): held-out v5 answered 5 when the record had 15
+        label = f"rag ({params['reason']})" if params.get("reason") else "rag"
+        why = params.get("reason") or "this count is not one the structured data supports"
+        return {"route": label, "interpretation": describe("rag", params, sql.as_of), "status": "out_of_scope",
+                "answer": f"Counts are only given from structured visit data (all, emergency or inpatient visits); "
+                          f"{why}.", "citations": [], "dropped_citations": []}
 
     result = answer(retriever or PatientRetriever(corpus="all"), patient_id, question, as_of=sql.as_of)
     reason = params.get("reason")
