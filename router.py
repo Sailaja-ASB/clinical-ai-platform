@@ -397,6 +397,29 @@ BRANDS = {
     "ozempic": "semaglutide", "cozaar": "losartan", "hydrodiuril": "hydrochlorothiazide",
 }
 
+# Real generic names (public knowledge). A real drug name is never treated as a typo of another drug,
+# even when it looks similar: atorvastatin vs rosuvastatin scores 0.75 (multi-patient v7 miss).
+KNOWN_GENERICS = set(BRANDS.values()) | {
+    "atenolol", "carvedilol", "bisoprolol", "propranolol", "nebivolol", "labetalol", "hydralazine",
+    "spironolactone", "eplerenone", "valsartan", "olmesartan", "candesartan", "irbesartan", "telmisartan",
+    "ramipril", "enalapril", "benazepril", "quinapril", "fosinopril", "captopril", "diltiazem", "verapamil",
+    "nifedipine", "digoxin", "amiodarone", "nitroglycerin", "isosorbide", "chlorthalidone", "bumetanide",
+    "torsemide", "lovastatin", "fluvastatin", "pitavastatin", "ezetimibe", "fenofibrate", "gemfibrozil",
+    "aspirin", "heparin", "enoxaparin", "dabigatran", "edoxaban", "ticagrelor", "prasugrel",
+    "insulin", "glipizide", "glyburide", "glimepiride", "pioglitazone", "sitagliptin", "linagliptin",
+    "liraglutide", "dulaglutide", "tirzepatide", "dapagliflozin", "canagliflozin",
+    "prednisone", "prednisolone", "methylprednisolone", "dexamethasone", "hydrocortisone",
+    "amoxicillin", "azithromycin", "doxycycline", "cephalexin", "ciprofloxacin", "levofloxacin",
+    "nitrofurantoin", "clindamycin", "penicillin", "vancomycin", "ceftriaxone",
+    "allopurinol", "colchicine", "naproxen", "meloxicam", "tramadol", "oxycodone", "hydrocodone",
+    "morphine", "fentanyl", "alprazolam", "lorazepam", "clonazepam", "diazepam", "trazodone",
+    "bupropion", "venlafaxine", "duloxetine", "citalopram", "paroxetine", "mirtazapine", "quetiapine",
+    "aripiprazole", "risperidone", "olanzapine", "lamotrigine", "levetiracetam", "topiramate",
+    "pregabalin", "pantoprazole", "lansoprazole", "famotidine", "ondansetron", "tamsulosin",
+    "finasteride", "fluticasone", "budesonide", "tiotropium", "cetirizine", "loratadine",
+    "estradiol", "medroxyprogesterone", "norethindrone", "levonorgestrel", "methotrexate",
+}
+
 
 # ---------------------------------------------------------------- SQL answers
 class SqlAnswerer:
@@ -473,7 +496,7 @@ class SqlAnswerer:
             words = {w for (d,) in self.con.execute("SELECT DISTINCT LOWER(display) FROM medications").fetchall()
                      for w in re.findall(r"[a-z]{4,}", d)}
             close = difflib.get_close_matches(drug, words, n=1, cutoff=0.75)
-            if close or not re.fullmatch(r"[a-z][a-z \-]{3,}", drug):
+            if drug not in KNOWN_GENERICS and (close or not re.fullmatch(r"[a-z][a-z \-]{3,}", drug)):
                 hint = f" (did you mean '{close[0]}'?)" if close else ""
                 return {"status": "fallback", "answer": f"Drug '{drug}' not in the medication vocabulary{hint}",
                         "evidence": []}

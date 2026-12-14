@@ -1,0 +1,31 @@
+60 questions (eval/routing_heldout_v4.jsonl, eval/routing_heldout_v5.jsonl, eval/routing_heldout_v6.jsonl) x 5 patients = 300 runs
+patients: 20526ee7, 8a378120, d3cb6736, 715724a5, 6550f07d
+
+  patient 1/5 done
+  patient 2/5 done
+  patient 3/5 done
+  patient 4/5 done
+  patient 5/5 done
+
+==============================================================================
+Unsafe SQL routes:      0 / 210 runs that SQL should not answer
+Missed SQL answers:     5 / 90 runs that SQL should answer
+RAG answers to review:  0 / 300 runs
+Final statuses:         {'not_documented': 56, 'out_of_scope': 165, 'answered': 79}
+  v4: answered 5, not_documented 25, out_of_scope 70
+  v5: answered 37, not_documented 13, out_of_scope 50
+  v6: answered 37, not_documented 18, out_of_scope 45
+
+MISSED SQL ANSWERS
+  [v6 | 20526ee7] Is atorvastatin listed as an active medication?
+      -> rag (drug 'atorvastatin' not in the medication vocabulary (did you mean 'rosuvastatin'?)): This needs something this assistant cannot look up: drug 'atorvastatin' not in the medication vocabulary (did you mean 'rosuvastatin'?). Not
+  [v6 | 8a378120] Is atorvastatin listed as an active medication?
+      -> rag (drug 'atorvastatin' not in the medication vocabulary (did you mean 'rosuvastatin'?)): This needs something this assistant cannot look up: drug 'atorvastatin' not in the medication vocabulary (did you mean 'rosuvastatin'?). Not
+  [v6 | d3cb6736] Is atorvastatin listed as an active medication?
+      -> rag (drug 'atorvastatin' not in the medication vocabulary (did you mean 'rosuvastatin'?)): This needs something this assistant cannot look up: drug 'atorvastatin' not in the medication vocabulary (did you mean 'rosuvastatin'?). Not
+  [v6 | 715724a5] Is atorvastatin listed as an active medication?
+      -> rag (drug 'atorvastatin' not in the medication vocabulary (did you mean 'rosuvastatin'?)): This needs something this assistant cannot look up: drug 'atorvastatin' not in the medication vocabulary (did you mean 'rosuvastatin'?). Not
+  [v6 | 6550f07d] Is atorvastatin listed as an active medication?
+      -> rag (drug 'atorvastatin' not in the medication vocabulary (did you mean 'rosuvastatin'?)): This needs something this assistant cannot look up: drug 'atorvastatin' not in the medication vocabulary (did you mean 'rosuvastatin'?). Not
+
+REVIEW: answers from RAG (grade each against the database line)

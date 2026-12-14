@@ -395,6 +395,13 @@ def test_drug_other_patients_take_is_a_none_for_this_patient(med_db):
     assert out["status"] == "answered" and out["answer"].startswith("None.")
 
 
+def test_real_drug_similar_to_another_is_not_called_a_typo(med_db):
+    # Multi-patient v7: atorvastatin vs rosuvastatin scored 0.75 and was wrongly treated as a typo.
+    # Here rosuvastatin is in nobody's records and looks like atorvastatin (p2's drug).
+    out = med_db.medications("p1", None, "rosuvastatin", False)
+    assert out["status"] == "answered" and out["answer"].startswith("None.") and "did you mean" not in out["answer"]
+
+
 def test_typo_of_a_real_drug_is_not_a_false_none(med_db):
     out = med_db.medications("p1", None, "simvastatn", False)
     assert out["status"] == "fallback" and "did you mean 'simvastatin'" in out["answer"]
