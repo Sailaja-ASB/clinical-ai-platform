@@ -272,6 +272,42 @@ loss on the chronic-condition count; top 10% of scores flagged; Black share of a
   so the highest predicted costs are not always the sickest patients (likely expensive one-off
   episodes).
 
+### Explaining the risk model: why is this patient flagged? (`explain_risk.py`)
+
+**Exact TreeSHAP** values for the gradient boosting model on all 1,542 test patients; the script
+checks that each patient's SHAP values add up to the model's output (max error 1.7×10⁻¹⁴) and
+stops if they do not. For every flagged patient it lists **reason codes**: the features that
+pushed the risk up most, with the patient's actual values.
+
+| Example (synthetic patient) | Predicted risk | Top reasons (SHAP, log-odds) |
+|---|---|---|
+| 63-year-old woman, was high-cost | 100% | total cost last 12 months $1,159,184 (+6.33); medication costs $1,155,409 (+2.91) |
+| 56-year-old woman, was high-cost | 59% | total cost $54,955 (+2.87); 14 active conditions (+0.70); chronic kidney disease stage 3 (+0.23) |
+| 60-year-old woman, was not high-cost | 24% | total cost $71,077 (+2.69); 9 active conditions (+0.25); chronic kidney disease stage 3 (+0.24) |
+
+![Mean SHAP impact per feature](docs/risk_shap_global.png)
+
+**The biggest driver is sex, and SHAP made it possible to find out why.** Sex has the largest mean
+|SHAP| (0.78, ahead of prior-year cost at 0.66). Checking what high-cost patients actually spent on
+next year:
+
+| Group (test set) | High-cost | Share of their next-year visit cost that was pregnancy-related | High-cost patients with pregnancy visits |
+|---|---|---|---|
+| Women under 45 | **19.8%** of 374 | **92.6%** | **74 / 74** |
+| Men under 45 | 0.7% of 298 | 0% | 0 / 2 |
+| Women 45+ | 8.3% of 445 | 10.9% | 2 / 37 |
+| Men 45+ | 9.2% of 425 | 0% | 0 / 39 |
+
+So **sex and age stand in for pregnancy**, which the model cannot see coming: nearly half of all
+high-cost test patients (74 of 152) were pregnant women under 45. Two honest caveats: this largely
+reflects Synthea's price tables, where prenatal visits carry most of the cost (in real claims,
+delivery dominates); and SHAP shows what the model uses, not what causes cost. The concrete
+improvement it points to is a **pregnancy-status feature at the index date**.
+
+SHAP and permutation importance rank features differently (sex first vs. prior cost first) because
+they answer different questions: the average push on each patient's score vs. how much accuracy is
+lost without the feature.
+
 ### Tests
 `python -m pytest -q test_router.py test_risk_dataset.py`: **72 unit tests**: 66 for the router
 (including every failure found in the held-out sets) and 6 for the risk dataset (no future
@@ -343,6 +379,7 @@ python -m pytest -q test_risk_dataset.py
 python build_risk_dataset.py cohort/output/csv data/risk   # leakage-safe train/test parquet files
 python train_risk.py                                       # metrics, CIs, calibration, subgroups
 python fairness_risk.py                                    # same score, same need? cost vs. need label
+python explain_risk.py data/risk cohort/output/csv         # SHAP reason codes + what high-cost patients spent on
 # other folders: python build_risk_dataset.py <csv_dir> <out_dir>; python train_risk.py <out_dir>
 ```
 
@@ -365,11 +402,13 @@ python fairness_risk.py                                    # same score, same ne
 | `risk_models.py` | Shared feature selection (outcome columns excluded) and model settings |
 | `train_risk.py` | Baseline vs. logistic regression vs. gradient boosting (+ isotonic check); CIs, per-bin calibration intervals, subgroups |
 | `fairness_risk.py` | Label-choice bias test (Obermeyer et al. 2019): need at equal risk score; cost vs. need model |
+| `explain_risk.py` | Exact TreeSHAP: global drivers, per-patient reason codes, cost-driver check by sex and age |
 | `test_router.py`, `test_risk_dataset.py` | Unit tests |
 
 ## Next steps
 - Fresh held-out set for the latest router version
-- Risk model: SHAP explanations per patient; run the fairness test on real claims or EHR data
+- Risk model: pregnancy-status feature at the index date (SHAP showed sex and age standing in for
+  pregnancy); run the fairness test on real claims or EHR data
 - Care-gap detection (e.g. diabetes with HbA1c above target and no medication on record)
 - Prior-authorization assistant over public coverage policies, with a human reviewer in the loop
 - Validate on real de-identified data (MIMIC-IV)
